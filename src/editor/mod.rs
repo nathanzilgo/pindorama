@@ -1,0 +1,820 @@
+//! Interface: o trio elétrico em cima, os cinco pedais embaixo e, no rodapé, a história de
+//! cada um.
+
+mod canvas;
+
+use crate::PindoramaParams;
+use atomic_float::AtomicF32;
+use canvas::{Canvas, HEIGHT, KnobStyle, TITLE_FONT, WIDTH, hex};
+use egui::{Align2, Color32, FontData, FontDefinitions, FontFamily, vec2};
+use nice_plug::context::gui::GuiContext;
+use nice_plug::editor::dpi::LogicalSize;
+use nice_plug::prelude::*;
+use nice_plug_egui::resizable_window::ResizableWindow;
+use nice_plug_egui::{
+    EguiEditor, EguiEditorState, EguiNiceSettings, Frame, NiceEguiApp, RepaintNotifier, baseview,
+    create_egui_editor,
+};
+use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+const MIN_SIZE: LogicalSize<f32> = LogicalSize::new(WIDTH * 0.6, HEIGHT * 0.6);
+
+const CREAM: Color32 = hex(0xF6E9CC);
+const INK: Color32 = hex(0x1A1512);
+const YELLOW: Color32 = hex(0xFFC928);
+const PEDAL_W: f32 = 206.0;
+const PEDAL_H: f32 = 330.0;
+const PEDAL_Y: f32 = 322.0;
+
+const STORY_HOME: &str = "PINDORAMA, “terra das palmeiras” em tupi, é um dos nomes desta terra \
+    antes de Brasil. Passe o mouse sobre cada peça para conhecer a história dela.";
+const STORY_AMP: &str = "TRIO ELÉTRICO · No carnaval de 1950, em Salvador, Dodô e Osmar ligaram \
+    seus paus elétricos num Ford 1929 com alto-falantes. A rua virou palco.";
+const STORIES: [&str; 5] = [
+    "TROPICÁLIA · Em 1968 o fuzz dos Mutantes, com pedais feitos em casa por Cláudio César Dias \
+     Baptista, misturou guitarra e baião e escandalizou os festivais.",
+    "MANGUEBEAT · Recife, anos 90: uma antena parabólica enfiada na lama. Chico Science & Nação \
+     Zumbi somaram maracatu e guitarra pesada: caranguejos com cérebro.",
+    "CALÇADÃO · As ondas de pedra portuguesa de Copacabana, que Burle Marx redesenhou em 1970. \
+     Aqui elas andam na velocidade do chorus.",
+    "REPENTE · Dois violeiros improvisam e um responde ao outro. Ligue o DESAFIO e as repetições \
+     se alternam entre os lados. A arte vem da xilogravura de cordel.",
+    "CATEDRAL · As 16 colunas curvas de Oscar Niemeyer em Brasília e os vitrais de Marianne \
+     Peretti. Um lugar feito de concreto, luz e eco.",
+];
+
+pub struct PindoramaEditor {
+    params: Arc<PindoramaParams>,
+    level: Arc<AtomicF32>,
+    context: Option<GuiContext>,
+    /// Fase do desenho das ondas do calçadão.
+    wave: f32,
+}
+
+pub fn create(
+    params: Arc<PindoramaParams>,
+    level: Arc<AtomicF32>,
+) -> Option<EguiEditor<PindoramaEditor>> {
+    let mut hint = ResizeHint::resizable()
+        .with_min_logical_size(MIN_SIZE)
+        .with_aspect_ratio(WIDTH as u32, HEIGHT as u32);
+    hint.preserve_aspect_ratio = true;
+    create_egui_editor(
+        EguiEditorState::from_size(LogicalSize::new(WIDTH, HEIGHT), 1.0),
+        RepaintNotifier::new(),
+        EguiNiceSettings::new()
+            .with_tile("Pindorama")
+            .with_resize_hint(hint),
+        PindoramaEditor {
+            params,
+            level,
+            context: None,
+            wave: 0.0,
+        },
+    )
+}
+
+/// Usa a Impact do Windows nos títulos; sem ela, fica a fonte padrão do egui.
+fn fonts() -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+    let mut family = fonts.families[&FontFamily::Proportional].clone();
+    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\impact.ttf") {
+        let data = Arc::new(FontData::from_owned(bytes));
+        fonts.font_data.insert("impact".into(), data);
+        family.insert(0, "impact".into());
+    }
+    fonts
+        .families
+        .insert(FontFamily::Name(TITLE_FONT.into()), family);
+    fonts
+}
+
+impl NiceEguiApp for PindoramaEditor {
+    fn build(
+        &mut self,
+        egui_ctx: egui::Context,
+        nice_gui_ctx: GuiContext,
+        _frame: &mut Frame,
+    ) -> Result<(), baseview::HandlerError> {
+        egui_ctx.set_fonts(fonts());
+        self.context = Some(nice_gui_ctx);
+        Ok(())
+    }
+
+    fn editor_closed(&mut self) {
+        self.context = None;
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut Frame) {
+        let Some(context) = self.context.clone() else {
+            return;
+        };
+        let p = self.params.clone();
+        if p.calcadao_on.value() {
+            let dt = ui.input(|i| i.stable_dt).min(0.1);
+            self.wave = (self.wave + dt * p.calcadao_rate.value()).fract();
+        }
+        let level = self.level.load(Ordering::Relaxed);
+
+        ResizableWindow::new("janela")
+            .min_size(vec2(MIN_SIZE.width, MIN_SIZE.height))
+            .show(ui, |ui| {
+                let mut c = Canvas::new(ui, context.param_setter());
+                background(&c);
+                header(&c, &p);
+                amp(&c, &p, level);
+                let x = |i: usize| 17.0 + i as f32 * (PEDAL_W + 14.0);
+                tropicalia(&mut c, &p, x(0));
+                manguebeat(&c, &p, x(1));
+                calcadao(&mut c, &p, x(2), self.wave);
+                repente(&c, &p, x(3));
+                catedral(&c, &p, x(4));
+
+                let story = if c.hovering([16.0, 52.0, 1088.0, 256.0]) {
+                    STORY_AMP
+                } else {
+                    (0..5)
+                        .find(|&i| c.hovering([x(i), PEDAL_Y, PEDAL_W, PEDAL_H]))
+                        .map_or(STORY_HOME, |i| STORIES[i])
+                };
+                c.rect([0.0, 664.0, WIDTH, 36.0], 0.0, hex(0x0B1F1A));
+                c.label(
+                    WIDTH / 2.0,
+                    682.0,
+                    12.5,
+                    Align2::CENTER_CENTER,
+                    story,
+                    CREAM,
+                );
+            });
+        // Mantém lâmpadas, ondas e automação do host em movimento.
+        ui.ctx().request_repaint_after(Duration::from_millis(33));
+    }
+}
+
+/// Painel de azulejos no espírito de Athos Bulcão: um quarto de círculo por peça, girado
+/// sem regra aparente.
+fn background(c: &Canvas) {
+    c.rect([-2000.0, -2000.0, 5000.0, 5000.0], 0.0, hex(0x0F2F28));
+    const T: f32 = 40.0;
+    for row in 0..18 {
+        for col in 0..28 {
+            let turn = (row * 7 + col * 5 + (row * col) % 3) % 4;
+            let (x, y) = (col as f32 * T, row as f32 * T);
+            let (cx, cy) = [(x, y), (x + T, y), (x + T, y + T), (x, y + T)][turn];
+            let mut wedge = vec![[cx, cy]];
+            wedge.extend((0..=8).map(|i| {
+                let a = (turn as f32 + i as f32 / 8.0) * PI / 2.0;
+                [cx + a.cos() * T * 0.8, cy + a.sin() * T * 0.8]
+            }));
+            c.convex(&wedge, hex(0x143A31));
+        }
+    }
+}
+
+fn header(c: &Canvas, p: &PindoramaParams) {
+    // Palmeira.
+    let green = hex(0x3FB26B);
+    c.line(
+        &[[33.0, 44.0], [35.0, 30.0], [34.0, 17.0]],
+        3.0,
+        hex(0xB98A4E),
+    );
+    for a in [-2.9f32, -2.3, -0.85, -0.25, 0.35, 2.75] {
+        let tip = |k: f32| {
+            [
+                34.0 + a.cos() * 15.0 * k,
+                17.0 + a.sin() * 11.0 * k + 5.0 * k * k,
+            ]
+        };
+        c.line(&[tip(0.0), tip(0.35), tip(0.7), tip(1.0)], 3.0, green);
+    }
+    c.title(60.0, 26.0, 30.0, Align2::LEFT_CENTER, "PINDORAMA", YELLOW);
+    let tag = "amp e pedais de guitarra com sotaque brasileiro";
+    c.label(
+        206.0,
+        30.0,
+        12.0,
+        Align2::LEFT_CENTER,
+        tag,
+        CREAM.gamma_multiply(0.75),
+    );
+
+    let style = KnobStyle {
+        body: hex(0x1F4A3F),
+        rim: hex(0x0A1B17),
+        pointer: YELLOW,
+        label: CREAM,
+    };
+    c.knob(&p.input, [990.0, 19.0], 12.0, "ENTRADA", style);
+    c.knob(&p.output, [1064.0, 19.0], 12.0, "SAÍDA", style);
+}
+
+fn amp(c: &Canvas, p: &PindoramaParams, level: f32) {
+    let orange = hex(0xEF6A1A);
+    c.rect(
+        [19.0, 57.0, 1088.0, 254.0],
+        16.0,
+        Color32::from_black_alpha(110),
+    );
+    c.rect([16.0, 52.0, 1088.0, 254.0], 16.0, hex(0xB9470C));
+    c.rect([20.0, 55.0, 1080.0, 246.0], 14.0, orange);
+
+    // Cordão de lâmpadas: é o medidor de saída, de -48 dB a 0 dB.
+    let lit = (util::gain_to_db(level) + 48.0) / 48.0;
+    const BULBS: usize = 30;
+    let colors = [YELLOW, hex(0x35C46A), hex(0x2FA8E0), hex(0xF2437A)];
+    let wire: Vec<_> = (0..=120)
+        .map(|i| {
+            let t = i as f32 / 120.0;
+            let sag = (t * BULBS as f32 * PI).sin().abs() * 3.0;
+            [36.0 + t * 1048.0, 66.0 + sag]
+        })
+        .collect();
+    c.line(&wire, 1.5, INK);
+    for i in 0..BULBS {
+        let t = (i as f32 + 0.5) / BULBS as f32;
+        let (x, color) = (36.0 + t * 1048.0, colors[i % 4]);
+        if t < lit {
+            c.circle(x, 74.0, 9.0, color.gamma_multiply(0.35));
+            c.circle(x, 74.0, 5.0, color);
+            c.circle(x - 1.3, 72.6, 1.7, Color32::WHITE);
+        } else {
+            c.circle(x, 74.0, 5.0, color.lerp_to_gamma(INK, 0.6));
+        }
+    }
+
+    // Cornetas e alto-falantes dos dois lados do caminhão.
+    for side in [0.0, 878.0] {
+        c.rect([34.0 + side, 90.0, 174.0, 196.0], 8.0, hex(0x2A1D16));
+        for (x, y, r) in [
+            (78.0, 139.0, 38.0),
+            (164.0, 139.0, 38.0),
+            (78.0, 232.0, 38.0),
+            (164.0, 232.0, 38.0),
+        ] {
+            let x = x + side;
+            c.circle(x, y, r, hex(0x0F0B09));
+            c.ring(x, y, r - 2.0, 3.0, hex(0xC9B187));
+            c.circle(x, y, r * 0.78, hex(0x3A2A21));
+            for k in [0.68, 0.54, 0.4] {
+                c.ring(x, y, r * k, 1.0, hex(0x5A4334));
+            }
+            c.circle(x, y, r * 0.27, hex(0xC9B187));
+            c.circle(x - 2.0, y - 2.5, r * 0.16, hex(0xEBDDBE));
+        }
+    }
+
+    // Letreiro, com raios como os da carroceria pintada.
+    c.rect([222.0, 90.0, 676.0, 92.0], 8.0, CREAM);
+    for (i, color) in [hex(0xF2437A), YELLOW, hex(0x2FA8E0)].iter().enumerate() {
+        let d = i as f32 * 13.0;
+        c.convex(
+            &[
+                [236.0 + d, 96.0],
+                [246.0 + d, 96.0],
+                [270.0 + d, 176.0],
+                [260.0 + d, 176.0],
+            ],
+            *color,
+        );
+        c.convex(
+            &[
+                [884.0 - d, 96.0],
+                [874.0 - d, 96.0],
+                [850.0 - d, 176.0],
+                [860.0 - d, 176.0],
+            ],
+            *color,
+        );
+    }
+    c.title(
+        562.5,
+        129.5,
+        56.0,
+        Align2::CENTER_CENTER,
+        "TRIO ELÉTRICO",
+        hex(0xF2B48A),
+    );
+    c.title(
+        560.0,
+        127.0,
+        56.0,
+        Align2::CENTER_CENTER,
+        "TRIO ELÉTRICO",
+        hex(0xC43E08),
+    );
+    let sub = "Salvador, 1950 · válvulas, médios e rua cheia";
+    c.label(560.0, 168.0, 12.0, Align2::CENTER_CENTER, sub, INK);
+
+    // Painel de controles.
+    c.rect([222.0, 192.0, 676.0, 94.0], 8.0, hex(0x2A1D16));
+    c.frame([225.0, 195.0, 670.0, 88.0], 6.0, 1.2, hex(0xC9B187));
+    let style = KnobStyle {
+        body: CREAM,
+        rim: hex(0x0F0B09),
+        pointer: hex(0xC43E08),
+        label: CREAM,
+    };
+    let knobs = [
+        (&p.amp_gain, "GANHO"),
+        (&p.amp_bass, "GRAVE"),
+        (&p.amp_mid, "MÉDIO"),
+        (&p.amp_treble, "AGUDO"),
+        (&p.amp_master, "MASTER"),
+    ];
+    for (i, (param, label)) in knobs.into_iter().enumerate() {
+        c.knob(param, [284.0 + i as f32 * 104.0, 232.0], 23.0, label, style);
+    }
+    c.label(
+        824.0,
+        214.0,
+        10.5,
+        Align2::CENTER_CENTER,
+        "CAIXA 4x12",
+        CREAM,
+    );
+    let text = if p.cabinet_on.value() {
+        "LIGADA"
+    } else {
+        "DESLIGADA"
+    };
+    c.toggle_chip(
+        &p.cabinet_on,
+        [784.0, 226.0, 80.0, 24.0],
+        text,
+        YELLOW,
+        hex(0x2A1D16),
+    );
+}
+
+fn pedal_box(c: &Canvas, x: f32, body: Color32, edge: Color32) {
+    c.rect(
+        [x + 3.0, PEDAL_Y + 5.0, PEDAL_W, PEDAL_H],
+        14.0,
+        Color32::from_black_alpha(110),
+    );
+    c.rect([x, PEDAL_Y, PEDAL_W, PEDAL_H], 14.0, edge);
+    c.rect(
+        [x + 3.0, PEDAL_Y + 3.0, PEDAL_W - 6.0, PEDAL_H - 6.0],
+        12.0,
+        body,
+    );
+}
+
+/// Redondo como o Fuzz Face, com o sol psicodélico das capas de 1968.
+fn tropicalia(c: &mut Canvas, p: &PindoramaParams, x: f32) {
+    let (cx, cy, r) = (x + PEDAL_W / 2.0, PEDAL_Y + 103.0, 103.0);
+    c.circle(cx + 3.0, cy + 5.0, r, Color32::from_black_alpha(110));
+    c.circle(cx, cy, r, hex(0x5B1A63));
+    let colors = [hex(0xF2437A), YELLOW, hex(0x1FA35C), hex(0x2FA8E0)];
+    const RAYS: usize = 24;
+    for i in 0..RAYS {
+        // Raios curvos, em fatias retas curtas.
+        let edge = |k: f32, side: f32| {
+            let a = (i as f32 + side) / RAYS as f32 * TAU + 0.55 * k;
+            let d = k * (r - 5.0);
+            [cx + a.cos() * d, cy + a.sin() * d]
+        };
+        let ks = (0..=10).map(|k| k as f32 / 10.0);
+        let a: Vec<_> = ks.clone().map(|k| edge(k, 0.0)).collect();
+        let b: Vec<_> = ks.map(|k| edge(k, 1.0)).collect();
+        c.ribbon(&a, &b, colors[i % 4]);
+    }
+    c.ring(cx, cy, r - 4.0, 3.0, hex(0x5B1A63));
+
+    let style = KnobStyle {
+        body: hex(0x5B1A63),
+        rim: INK,
+        pointer: YELLOW,
+        label: CREAM,
+    };
+    for (param, dx, label) in [
+        (&p.tropicalia_fuzz, -43.0, "FUZZ"),
+        (&p.tropicalia_volume, 43.0, "VOLUME"),
+    ] {
+        c.circle(cx + dx, cy - 22.0, 36.0, hex(0x5B1A63));
+        c.rect([cx + dx - 27.0, cy + 6.0, 54.0, 17.0], 8.0, hex(0x5B1A63));
+        c.knob(param, [cx + dx, cy - 22.0], 23.0, label, style);
+    }
+    c.circle(cx, cy + 55.0, 25.0, hex(0x5B1A63));
+    c.footswitch(
+        &p.tropicalia_on,
+        [cx, cy + 55.0],
+        [cx, cy - 74.0],
+        hex(0xFF4B3A),
+    );
+
+    // Folha de bananeira com o nome.
+    let (leaf, ly) = (hex(0x1FA35C), PEDAL_Y + 268.0);
+    let outline = |sign: f32| -> Vec<[f32; 2]> {
+        (0..=24)
+            .map(|i| {
+                let t = i as f32 / 24.0;
+                let bulge = (t * PI).sin().max(0.0).powf(0.6) * 46.0;
+                [x + 2.0 + t * (PEDAL_W - 4.0), ly + sign * bulge]
+            })
+            .collect()
+    };
+    c.ribbon(&outline(-1.0), &outline(1.0), leaf);
+    for i in 1..12 {
+        let t = i as f32 / 12.0;
+        let (vx, h) = (x + t * PEDAL_W, (t * PI).sin().max(0.0).powf(0.6) * 40.0);
+        for sign in [-1.0, 1.0] {
+            c.line(
+                &[[vx - 10.0, ly], [vx + 4.0, ly + sign * h]],
+                1.2,
+                hex(0x178048),
+            );
+        }
+    }
+    c.line(&[[x + 2.0, ly], [x + PEDAL_W, ly]], 2.5, hex(0x9BD770));
+    c.title(
+        cx + 1.5,
+        ly - 6.5,
+        34.0,
+        Align2::CENTER_CENTER,
+        "TROPICÁLIA",
+        hex(0x0C4A2A),
+    );
+    c.title(
+        cx,
+        ly - 8.0,
+        34.0,
+        Align2::CENTER_CENTER,
+        "TROPICÁLIA",
+        YELLOW,
+    );
+    c.label(
+        cx,
+        ly + 22.0,
+        11.5,
+        Align2::CENTER_CENTER,
+        "fuzz de germânio",
+        CREAM,
+    );
+}
+
+fn manguebeat(c: &Canvas, p: &PindoramaParams, x: f32) {
+    let (mud, neon) = (hex(0x3B2F26), hex(0xB6E33A));
+    pedal_box(c, x, mud, hex(0x1D1712));
+    let cx = x + PEDAL_W / 2.0;
+    let style = KnobStyle {
+        body: hex(0x1D1712),
+        rim: hex(0x0E0B09),
+        pointer: neon,
+        label: CREAM,
+    };
+    for (param, dx, label) in [
+        (&p.mangue_volume, -64.0, "VOLUME"),
+        (&p.mangue_tone, 0.0, "TOM"),
+        (&p.mangue_sustain, 64.0, "SUSTAIN"),
+    ] {
+        c.knob(param, [cx + dx, PEDAL_Y + 38.0], 21.0, label, style);
+    }
+
+    // Raízes de mangue.
+    let ground = PEDAL_Y + 212.0;
+    for i in -4..=4 {
+        let (top, foot) = (i as f32 * 7.0, i as f32 * 23.0);
+        let root: Vec<_> = (0..=10)
+            .map(|k| {
+                let t = k as f32 / 10.0;
+                let spread = top + (foot - top) * t.sqrt();
+                [cx + spread, ground - 68.0 + 78.0 * t]
+            })
+            .collect();
+        c.line(&root, 2.2, hex(0x5A4636));
+    }
+
+    // Caranguejo.
+    let (red, dark) = (hex(0xE8502A), hex(0x8E2A12));
+    let y = PEDAL_Y + 172.0;
+    for side in [-1.0f32, 1.0] {
+        for (i, dy) in [2.0, 9.0, 16.0].into_iter().enumerate() {
+            let reach = 62.0 - i as f32 * 6.0;
+            let knee = [cx + side * (reach - 16.0), y + dy - 8.0];
+            let foot = [cx + side * reach, y + dy + 14.0];
+            c.line(&[[cx + side * 26.0, y + dy], knee, foot], 4.0, red);
+        }
+        let claw = [cx + side * 60.0, y - 31.0];
+        c.line(
+            &[
+                [cx + side * 28.0, y - 8.0],
+                [cx + side * 53.0, y - 13.0],
+                claw,
+            ],
+            5.5,
+            red,
+        );
+        c.ellipse(claw[0], claw[1] - 6.0, 13.0, 15.0, red);
+        let notch = [
+            [claw[0] - side * 1.0, claw[1] - 7.0],
+            [claw[0] - side * 9.0, claw[1] - 24.0],
+            [claw[0] + side * 3.0, claw[1] - 24.0],
+        ];
+        c.convex(&notch, mud);
+        c.line(
+            &[[cx + side * 9.0, y - 16.0], [cx + side * 11.0, y - 28.0]],
+            2.5,
+            red,
+        );
+        c.circle(cx + side * 11.0, y - 30.0, 4.5, CREAM);
+        c.circle(cx + side * 11.0, y - 30.0, 2.0, INK);
+    }
+    c.ellipse(cx, y + 2.0, 36.0, 22.0, dark);
+    c.ellipse(cx, y, 36.0, 21.0, red);
+    c.line(
+        &[[cx - 10.0, y + 9.0], [cx, y + 12.0], [cx + 10.0, y + 9.0]],
+        2.0,
+        dark,
+    );
+
+    // Antena parabólica cravada no casco.
+    c.line(&[[cx, y - 14.0], [cx, y - 38.0]], 2.5, CREAM);
+    let dish: Vec<_> = (0..=12)
+        .map(|i| {
+            let a = PI * (0.05 + 0.9 * i as f32 / 12.0);
+            [cx + a.cos() * 17.0, y - 50.0 + a.sin() * 13.0]
+        })
+        .collect();
+    c.convex(&dish, CREAM);
+    c.line(&[[cx, y - 40.0], [cx, y - 56.0]], 2.0, neon);
+    c.circle(cx, y - 57.0, 2.8, neon);
+
+    c.title(
+        cx,
+        PEDAL_Y + 234.0,
+        33.0,
+        Align2::CENTER_CENTER,
+        "MANGUEBEAT",
+        neon,
+    );
+    c.label(
+        cx,
+        PEDAL_Y + 259.0,
+        11.5,
+        Align2::CENTER_CENTER,
+        "fuzz grande, sustain sem fim",
+        CREAM,
+    );
+    c.footswitch(
+        &p.mangue_on,
+        [cx, PEDAL_Y + 295.0],
+        [cx + 56.0, PEDAL_Y + 295.0],
+        neon,
+    );
+}
+
+fn calcadao(c: &mut Canvas, p: &PindoramaParams, x: f32, phase: f32) {
+    let (white, black) = (hex(0xF3F1EA), hex(0x16181A));
+    pedal_box(c, x, white, black);
+    let cx = x + PEDAL_W / 2.0;
+
+    // As ondas ocupam o meio do pedal.
+    let (top, h) = (PEDAL_Y + 84.0, 126.0);
+    c.clipped([x + 3.0, top, PEDAL_W - 6.0, h], |c| {
+        const PERIOD: f32 = 42.0;
+        for band in -1..5 {
+            let y0 = top + (band as f32 + phase) * PERIOD;
+            let curve = |lower: f32| -> Vec<[f32; 2]> {
+                (0..=60)
+                    .map(|i| {
+                        let u = i as f32 / 60.0;
+                        let a = u * TAU * 2.0;
+                        // A crista fica fina e o vale largo, como na calçada.
+                        let y = y0 + 13.0 * a.sin() + lower * (17.0 + 9.0 * a.cos());
+                        [x + u * PEDAL_W, y]
+                    })
+                    .collect()
+            };
+            c.ribbon(&curve(0.0), &curve(1.0), black);
+        }
+    });
+
+    let style = KnobStyle {
+        body: black,
+        rim: hex(0x4A4E52),
+        pointer: white,
+        label: black,
+    };
+    for (param, dx, label) in [
+        (&p.calcadao_rate, -64.0, "VELOC."),
+        (&p.calcadao_depth, 0.0, "PROFUND."),
+        (&p.calcadao_mix, 64.0, "MIX"),
+    ] {
+        c.knob(param, [cx + dx, PEDAL_Y + 38.0], 21.0, label, style);
+    }
+    c.title(
+        cx,
+        PEDAL_Y + 234.0,
+        33.0,
+        Align2::CENTER_CENTER,
+        "CALÇADÃO",
+        black,
+    );
+    c.label(
+        cx,
+        PEDAL_Y + 259.0,
+        11.5,
+        Align2::CENTER_CENTER,
+        "chorus de Copacabana",
+        black,
+    );
+    c.footswitch(
+        &p.calcadao_on,
+        [cx, PEDAL_Y + 295.0],
+        [cx + 56.0, PEDAL_Y + 295.0],
+        hex(0x2FA8E0),
+    );
+}
+
+fn repente(c: &Canvas, p: &PindoramaParams, x: f32) {
+    let (paper, red) = (hex(0xEBD9AE), hex(0xB3261E));
+    pedal_box(c, x, paper, INK);
+    c.frame(
+        [x + 7.0, PEDAL_Y + 7.0, PEDAL_W - 14.0, PEDAL_H - 14.0],
+        8.0,
+        1.6,
+        INK,
+    );
+    let cx = x + PEDAL_W / 2.0;
+    let style = KnobStyle {
+        body: INK,
+        rim: hex(0x4A3B2C),
+        pointer: paper,
+        label: INK,
+    };
+    for (param, dx, label) in [
+        (&p.repente_time, -61.0, "TEMPO"),
+        (&p.repente_feedback, 0.0, "REPETIÇÕES"),
+        (&p.repente_mix, 61.0, "MIX"),
+    ] {
+        c.knob(param, [cx + dx, PEDAL_Y + 40.0], 20.0, label, style);
+    }
+
+    // Xilogravura: sol, mandacarus e duas violas frente a frente.
+    let base = PEDAL_Y + 172.0;
+    let sun = [cx, PEDAL_Y + 115.0];
+    for i in 0..16 {
+        let a = i as f32 / 16.0 * TAU;
+        let at = |da: f32, d: f32| [sun[0] + (a + da).cos() * d, sun[1] + (a + da).sin() * d];
+        c.convex(&[at(-0.13, 13.0), at(0.0, 23.0), at(0.13, 13.0)], red);
+    }
+    c.circle(sun[0], sun[1], 11.0, red);
+    c.line(&[[x + 14.0, base], [x + PEDAL_W - 14.0, base]], 3.0, INK);
+    for side in [-1.0f32, 1.0] {
+        let kx = cx + side * 78.0;
+        c.line(&[[kx, base], [kx, base - 58.0]], 9.0, INK);
+        c.circle(kx, base - 58.0, 4.5, INK);
+        for (dir, dy, up) in [(-1.0, 22.0, 18.0), (1.0, 32.0, 15.0)] {
+            let arm = [kx + dir * 12.0, base - dy];
+            c.line(&[[kx, base - dy], arm, [arm[0], arm[1] - up]], 6.0, INK);
+            c.circle(arm[0], arm[1] - up, 3.0, INK);
+        }
+        // Entalhes da goiva.
+        for k in 0..5 {
+            let y = base - 10.0 - k as f32 * 10.0;
+            c.line(&[[kx, y], [kx, y - 5.0]], 1.2, paper);
+        }
+
+        let v = |along: f32, across: f32| {
+            // Viola inclinada, com o braço apontando para fora.
+            let (dx, dy) = (side * 0.62, -0.78);
+            [
+                cx + side * 21.0 + dx * along - dy * across,
+                base - 17.0 + dy * along + dx * across,
+            ]
+        };
+        c.line(&[v(12.0, 0.0), v(50.0, 0.0)], 4.0, INK);
+        c.line(&[v(48.0, 0.0), v(57.0, 0.0)], 7.0, INK);
+        let [bx, by] = v(0.0, 0.0);
+        c.circle(bx, by, 13.0, INK);
+        let [ux, uy] = v(14.0, 0.0);
+        c.circle(ux, uy, 9.5, INK);
+        let [hx, hy] = v(8.0, 0.0);
+        c.circle(hx, hy, 4.0, paper);
+        c.line(&[v(-7.0, -4.0), v(-7.0, 4.0)], 2.0, paper);
+    }
+
+    let row = [x + 14.0, PEDAL_Y + 180.0, PEDAL_W - 25.0, 17.0];
+    c.selector(&p.repente_kind, row, INK, paper);
+    let y = PEDAL_Y + 201.0;
+    c.cycler(
+        &p.repente_sync,
+        [x + 14.0, y, 86.0, 17.0],
+        "SYNC: ",
+        INK,
+        paper,
+    );
+    c.toggle_chip(
+        &p.repente_duel,
+        [x + 103.0, y, 89.0, 17.0],
+        "DESAFIO",
+        red,
+        paper,
+    );
+
+    c.title(
+        cx,
+        PEDAL_Y + 239.0,
+        33.0,
+        Align2::CENTER_CENTER,
+        "REPENTE",
+        red,
+    );
+    c.label(
+        cx,
+        PEDAL_Y + 262.0,
+        11.5,
+        Align2::CENTER_CENTER,
+        "delay de viola e cordel",
+        INK,
+    );
+    c.footswitch(
+        &p.repente_on,
+        [cx, PEDAL_Y + 295.0],
+        [cx + 56.0, PEDAL_Y + 295.0],
+        hex(0xFF4B3A),
+    );
+}
+
+fn catedral(c: &Canvas, p: &PindoramaParams, x: f32) {
+    let night = hex(0x14275C);
+    pedal_box(c, x, night, hex(0x0A1433));
+    let cx = x + PEDAL_W / 2.0;
+    let style = KnobStyle {
+        body: hex(0xF1F3F8),
+        rim: hex(0x0A1433),
+        pointer: hex(0x2456C7),
+        label: hex(0xE4EAF8),
+    };
+    for (param, dx, label) in [
+        (&p.catedral_decay, -64.0, "DECAIM."),
+        (&p.catedral_tone, 0.0, "TOM"),
+        (&p.catedral_mix, 64.0, "MIX"),
+    ] {
+        c.knob(param, [cx + dx, PEDAL_Y + 38.0], 21.0, label, style);
+    }
+
+    // Colunas hiperbólicas com vitrais entre elas.
+    let (top, bottom) = (PEDAL_Y + 88.0, PEDAL_Y + 184.0);
+    let column = |i: f32| -> Vec<[f32; 2]> {
+        (0..=16)
+            .map(|k| {
+                let t = k as f32 / 16.0;
+                let d = (t - 0.22) / 0.78;
+                let radius = 24.0 * (1.0 + 9.0 * d * d).sqrt();
+                // Projeção de colunas igualmente espaçadas num círculo.
+                [
+                    cx + radius * (i / 8.0 * PI / 2.0).sin(),
+                    top + t * (bottom - top),
+                ]
+            })
+            .collect()
+    };
+    let glass = [hex(0x2FA8E0), hex(0x1F6FD0), hex(0x35C4A0), hex(0x8FD3F4)];
+    for i in 0..8 {
+        let a = i as f32 * 2.0 - 8.0;
+        c.ribbon(&column(a)[2..], &column(a + 2.0)[2..], glass[(i * 3) % 4]);
+    }
+    for i in 0..=8 {
+        c.line(&column(i as f32 * 2.0 - 8.0), 3.4, hex(0xF6F8FC));
+    }
+    c.ellipse(cx, top + 21.0, 25.0, 4.0, hex(0xF6F8FC));
+    c.line(&[[cx, top + 20.0], [cx, top - 8.0]], 1.8, hex(0xF6F8FC));
+    c.line(
+        &[[cx - 5.0, top - 1.0], [cx + 5.0, top - 1.0]],
+        1.8,
+        hex(0xF6F8FC),
+    );
+    c.ellipse(cx, bottom + 1.0, 84.0, 5.0, hex(0x2A4A9C));
+
+    let row = [x + 15.0, PEDAL_Y + 196.0, PEDAL_W - 27.0, 18.0];
+    c.selector(&p.catedral_kind, row, hex(0xE4EAF8), night);
+    c.title(
+        cx,
+        PEDAL_Y + 238.0,
+        33.0,
+        Align2::CENTER_CENTER,
+        "CATEDRAL",
+        hex(0xF6F8FC),
+    );
+    c.label(
+        cx,
+        PEDAL_Y + 261.0,
+        11.5,
+        Align2::CENTER_CENTER,
+        "reverb de Brasília",
+        hex(0xE4EAF8),
+    );
+    c.footswitch(
+        &p.catedral_on,
+        [cx, PEDAL_Y + 295.0],
+        [cx + 56.0, PEDAL_Y + 295.0],
+        hex(0x6FD3FF),
+    );
+}

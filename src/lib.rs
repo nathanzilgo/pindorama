@@ -1,0 +1,327 @@
+//! PINDORAMA: amp e pedais de guitarra com sotaque brasileiro.
+
+mod dsp;
+mod editor;
+
+use atomic_float::AtomicF32;
+use dsp::{DelayKind, Engine, Repente, ReverbKind, Settings};
+use nice_plug::prelude::*;
+use nice_plug_egui::EguiEditor;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+/// Figura rítmica do delay quando ele segue o andamento da música.
+#[derive(Clone, Copy, PartialEq, Enum)]
+pub enum Sync {
+    #[id = "free"]
+    #[name = "LIVRE"]
+    Free,
+    #[id = "quarter"]
+    #[name = "1/4"]
+    Quarter,
+    #[id = "dotted-eighth"]
+    #[name = "1/8."]
+    DottedEighth,
+    #[id = "eighth"]
+    #[name = "1/8"]
+    Eighth,
+    #[id = "eighth-triplet"]
+    #[name = "1/8T"]
+    EighthTriplet,
+}
+
+impl Sync {
+    fn beats(self) -> Option<f64> {
+        match self {
+            Sync::Free => None,
+            Sync::Quarter => Some(1.0),
+            Sync::DottedEighth => Some(0.75),
+            Sync::Eighth => Some(0.5),
+            Sync::EighthTriplet => Some(1.0 / 3.0),
+        }
+    }
+}
+
+#[derive(Params)]
+pub struct PindoramaParams {
+    #[id = "input"]
+    input: FloatParam,
+    #[id = "output"]
+    output: FloatParam,
+
+    #[id = "trop_on"]
+    tropicalia_on: BoolParam,
+    #[id = "trop_fuzz"]
+    tropicalia_fuzz: FloatParam,
+    #[id = "trop_vol"]
+    tropicalia_volume: FloatParam,
+
+    #[id = "mangue_on"]
+    mangue_on: BoolParam,
+    #[id = "mangue_sus"]
+    mangue_sustain: FloatParam,
+    #[id = "mangue_tone"]
+    mangue_tone: FloatParam,
+    #[id = "mangue_vol"]
+    mangue_volume: FloatParam,
+
+    #[id = "amp_gain"]
+    amp_gain: FloatParam,
+    #[id = "amp_bass"]
+    amp_bass: FloatParam,
+    #[id = "amp_mid"]
+    amp_mid: FloatParam,
+    #[id = "amp_treble"]
+    amp_treble: FloatParam,
+    #[id = "amp_master"]
+    amp_master: FloatParam,
+    #[id = "cab_on"]
+    cabinet_on: BoolParam,
+
+    #[id = "calc_on"]
+    calcadao_on: BoolParam,
+    #[id = "calc_rate"]
+    calcadao_rate: FloatParam,
+    #[id = "calc_depth"]
+    calcadao_depth: FloatParam,
+    #[id = "calc_mix"]
+    calcadao_mix: FloatParam,
+
+    #[id = "rep_on"]
+    repente_on: BoolParam,
+    #[id = "rep_kind"]
+    repente_kind: EnumParam<DelayKind>,
+    #[id = "rep_time"]
+    repente_time: FloatParam,
+    #[id = "rep_sync"]
+    repente_sync: EnumParam<Sync>,
+    #[id = "rep_fb"]
+    repente_feedback: FloatParam,
+    #[id = "rep_mix"]
+    repente_mix: FloatParam,
+    #[id = "rep_duel"]
+    repente_duel: BoolParam,
+
+    #[id = "cat_on"]
+    catedral_on: BoolParam,
+    #[id = "cat_kind"]
+    catedral_kind: EnumParam<ReverbKind>,
+    #[id = "cat_decay"]
+    catedral_decay: FloatParam,
+    #[id = "cat_tone"]
+    catedral_tone: FloatParam,
+    #[id = "cat_mix"]
+    catedral_mix: FloatParam,
+}
+
+/// Botão comum, mostrado de 0 a 10 como num amp de verdade.
+fn knob(name: &str, default: f32) -> FloatParam {
+    FloatParam::new(name, default, FloatRange::Linear { min: 0.0, max: 1.0 })
+        .with_value_to_string(Arc::new(|v| format!("{:.1}", v * 10.0)))
+        .with_string_to_value(Arc::new(|s| Some(s.trim().parse::<f32>().ok()? / 10.0)))
+}
+
+fn trim(name: &str) -> FloatParam {
+    FloatParam::new(name, 1.0, FloatRange::gain_range(-20.0, 20.0))
+        .with_unit(" dB")
+        .with_value_to_string(formatters::v2s_f32_gain_to_db(1))
+        .with_string_to_value(formatters::s2v_f32_gain_to_db())
+}
+
+fn skewed(name: &str, default: f32, min: f32, max: f32, unit: &'static str) -> FloatParam {
+    let factor = FloatRange::skew_factor(-1.2);
+    FloatParam::new(name, default, FloatRange::Skewed { min, max, factor }).with_unit(unit)
+}
+
+impl Default for PindoramaParams {
+    fn default() -> Self {
+        Self {
+            input: trim("Entrada"),
+            output: trim("Saída"),
+
+            tropicalia_on: BoolParam::new("Tropicália", false),
+            tropicalia_fuzz: knob("Tropicália: Fuzz", 0.7),
+            tropicalia_volume: knob("Tropicália: Volume", 0.5),
+
+            mangue_on: BoolParam::new("Manguebeat", false),
+            mangue_sustain: knob("Manguebeat: Sustain", 0.6),
+            mangue_tone: knob("Manguebeat: Tom", 0.5),
+            mangue_volume: knob("Manguebeat: Volume", 0.5),
+
+            amp_gain: knob("Trio Elétrico: Ganho", 0.5),
+            amp_bass: knob("Trio Elétrico: Grave", 0.5),
+            amp_mid: knob("Trio Elétrico: Médio", 0.6),
+            amp_treble: knob("Trio Elétrico: Agudo", 0.5),
+            amp_master: knob("Trio Elétrico: Master", 0.5),
+            cabinet_on: BoolParam::new("Trio Elétrico: Caixa", true),
+
+            calcadao_on: BoolParam::new("Calçadão", false),
+            calcadao_rate: skewed("Calçadão: Velocidade", 0.6, 0.1, 6.0, " Hz")
+                .with_value_to_string(formatters::v2s_f32_rounded(2)),
+            calcadao_depth: knob("Calçadão: Profundidade", 0.5),
+            calcadao_mix: knob("Calçadão: Mix", 0.6),
+
+            repente_on: BoolParam::new("Repente", false),
+            repente_kind: EnumParam::new("Repente: Tipo", DelayKind::Digital),
+            repente_time: skewed("Repente: Tempo", 380.0, 20.0, 1500.0, " ms")
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
+            repente_sync: EnumParam::new("Repente: Sincronia", Sync::Free),
+            repente_feedback: knob("Repente: Repetições", 0.35),
+            repente_mix: knob("Repente: Mix", 0.3),
+            repente_duel: BoolParam::new("Repente: Desafio", false),
+
+            catedral_on: BoolParam::new("Catedral", false),
+            catedral_kind: EnumParam::new("Catedral: Tipo", ReverbKind::Plate),
+            catedral_decay: knob("Catedral: Decaimento", 0.4),
+            catedral_tone: knob("Catedral: Tom", 0.6),
+            catedral_mix: knob("Catedral: Mix", 0.25),
+        }
+    }
+}
+
+impl PindoramaParams {
+    fn settings(&self, tempo: f64) -> Settings {
+        let repente_time = match self.repente_sync.value().beats() {
+            Some(beats) => (beats * 60.0 / tempo).min(Repente::MAX_SECONDS),
+            None => self.repente_time.value() as f64 / 1000.0,
+        };
+        Settings {
+            input: self.input.value() as f64,
+            output: self.output.value() as f64,
+            tropicalia_on: self.tropicalia_on.value(),
+            tropicalia_fuzz: self.tropicalia_fuzz.value() as f64,
+            tropicalia_volume: self.tropicalia_volume.value() as f64,
+            mangue_on: self.mangue_on.value(),
+            mangue_sustain: self.mangue_sustain.value() as f64,
+            mangue_tone: self.mangue_tone.value() as f64,
+            mangue_volume: self.mangue_volume.value() as f64,
+            amp_gain: self.amp_gain.value() as f64,
+            amp_bass: self.amp_bass.value() as f64,
+            amp_mid: self.amp_mid.value() as f64,
+            amp_treble: self.amp_treble.value() as f64,
+            amp_master: self.amp_master.value() as f64,
+            cabinet_on: self.cabinet_on.value(),
+            calcadao_on: self.calcadao_on.value(),
+            calcadao_rate: self.calcadao_rate.value() as f64,
+            calcadao_depth: self.calcadao_depth.value() as f64,
+            calcadao_mix: self.calcadao_mix.value() as f64,
+            repente_on: self.repente_on.value(),
+            repente_kind: self.repente_kind.value(),
+            repente_time,
+            // No máximo as repetições quase não caem, mas nunca crescem.
+            repente_feedback: self.repente_feedback.value() as f64 * 0.95,
+            repente_mix: self.repente_mix.value() as f64,
+            repente_duel: self.repente_duel.value(),
+            catedral_on: self.catedral_on.value(),
+            catedral_kind: self.catedral_kind.value(),
+            catedral_decay: self.catedral_decay.value() as f64,
+            catedral_tone: self.catedral_tone.value() as f64,
+            catedral_mix: self.catedral_mix.value() as f64,
+        }
+    }
+}
+
+pub struct Pindorama {
+    params: Arc<PindoramaParams>,
+    engine: Option<Engine>,
+    sample_rate: f32,
+    input_channels: usize,
+    /// Pico recente da saída, para as lâmpadas do trio elétrico.
+    level: Arc<AtomicF32>,
+}
+
+impl Default for Pindorama {
+    fn default() -> Self {
+        Self {
+            params: Arc::default(),
+            engine: None,
+            sample_rate: 48000.0,
+            input_channels: 2,
+            level: Arc::default(),
+        }
+    }
+}
+
+const fn layout(inputs: u32, outputs: u32) -> AudioIOLayout {
+    AudioIOLayout {
+        main_input_channels: NonZeroU32::new(inputs),
+        main_output_channels: NonZeroU32::new(outputs),
+        ..AudioIOLayout::const_default()
+    }
+}
+
+impl Plugin for Pindorama {
+    const NAME: &'static str = "Pindorama";
+    const VENDOR: &'static str = "Pindorama";
+    const URL: &'static str = "";
+    const EMAIL: &'static str = "";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[layout(2, 2), layout(1, 2), layout(1, 1)];
+    const SAMPLE_ACCURATE_AUTOMATION: bool = true;
+
+    type Editor = EguiEditor<editor::PindoramaEditor>;
+    type SysExMessage = ();
+    type BackgroundTask = ();
+
+    fn params(&self) -> Arc<dyn Params> {
+        self.params.clone()
+    }
+
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
+        editor::create(self.params.clone(), self.level.clone())
+    }
+
+    fn activate(
+        &mut self,
+        layout: &AudioIOLayout,
+        config: &BufferConfig,
+        _context: &mut impl ActivateContext<Self>,
+    ) -> bool {
+        self.sample_rate = config.sample_rate;
+        self.input_channels = layout.main_input_channels.map_or(1, |n| n.get() as usize);
+        let settings = self.params.settings(120.0);
+        self.engine = Some(Engine::new(config.sample_rate as f64, &settings));
+        true
+    }
+
+    fn process(
+        &mut self,
+        buffer: &mut Buffer,
+        _aux: &mut AuxiliaryBuffers,
+        context: &mut impl ProcessContext<Self>,
+    ) -> ProcessStatus {
+        let Some(engine) = &mut self.engine else {
+            return ProcessStatus::Error("processamento antes da ativação");
+        };
+        let tempo = context.transport().tempo.unwrap_or(120.0).max(1.0);
+        let settings = self.params.settings(tempo);
+
+        let mut peak = 0f32;
+        for mut frame in buffer.iter_samples() {
+            // Em mono para estéreo o segundo canal chega zerado e não entra na média.
+            let inputs = frame.iter_mut().take(self.input_channels);
+            let input = inputs.map(|s| *s as f64).sum::<f64>() / self.input_channels as f64;
+            let [left, right] = engine.process(input, &settings);
+            if frame.len() == 1 {
+                *frame.get_mut(0).unwrap() = (0.5 * (left + right)) as f32;
+            } else {
+                *frame.get_mut(0).unwrap() = left as f32;
+                *frame.get_mut(1).unwrap() = right as f32;
+            }
+            peak = peak.max(left.abs().max(right.abs()) as f32);
+        }
+
+        let decay = (-(buffer.samples() as f32) / (0.25 * self.sample_rate)).exp();
+        let held = self.level.load(Ordering::Relaxed) * decay;
+        self.level.store(held.max(peak), Ordering::Relaxed);
+        ProcessStatus::KeepAlive
+    }
+}
+
+impl Vst3Plugin for Pindorama {
+    const VST3_CLASS_ID: [u8; 16] = *b"PindoramaGuitar1";
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] =
+        &[Vst3SubCategory::Fx, Vst3SubCategory::Distortion];
+}
+
+nice_export_vst3!(Pindorama);

@@ -1,0 +1,60 @@
+# Pindorama
+
+Plugin VST3 de guitarra em Rust: um amp valvulado e cinco pedais, cada um com uma referência
+da cultura brasileira.
+
+    guitarra → TROPICÁLIA → MANGUEBEAT → TRIO ELÉTRICO → CALÇADÃO → REPENTE → CATEDRAL
+
+| Peça | Inspirado em | Referência |
+|---|---|---|
+| **Tropicália** | Fuzz Face | O fuzz dos Mutantes e a Tropicália de 1968 |
+| **Manguebeat** | Big Muff | Chico Science & Nação Zumbi, caranguejo e parabólica |
+| **Trio Elétrico** | Orange com caixa 4x12 | Dodô e Osmar, Salvador, 1950 |
+| **Calçadão** | chorus de três vozes | As ondas de Copacabana |
+| **Repente** | delays da TC Electronic | Cantoria de viola e xilogravura de cordel |
+| **Catedral** | reverbs da Universal Audio | A catedral de Niemeyer em Brasília |
+
+## Compilar e instalar
+
+```powershell
+.\empacotar.ps1             # gera dist\Pindorama.vst3 e dist\Pindorama.exe
+.\empacotar.ps1 -Instalar   # também copia para a pasta VST3 (PowerShell como administrador)
+```
+
+O `rust-toolchain.toml` fixa o Rust 1.95, exigido pelo egui 0.37. O `Pindorama.exe` é a versão
+que roda sem DAW; `Pindorama.exe --help` lista as opções de placa de som.
+
+## Uso
+
+- Arraste os botões na vertical. Shift dá ajuste fino, duplo clique volta ao padrão.
+- **Desafio**, no Repente, alterna as repetições entre esquerda e direita.
+- **Sync** segue o andamento da DAW e ignora o botão de tempo.
+- Desligue a **Caixa 4x12** para usar o seu próprio IR.
+- Desligar o Repente ou a Catedral deixa a cauda terminar.
+
+## O que é modelo e o que é aproximação
+
+- **Tropicália**: o circuito de dois transistores de germânio, resolvido por análise nodal.
+- **Manguebeat**: estágios com diodos na realimentação e o controle de tom passivo, a partir dos
+  valores de componentes conhecidos do Big Muff.
+- **Trio Elétrico**: três estágios 12AX7 pelas equações de Koren e tone stack FMV exato. Os
+  valores foram escolhidos para a voz de médios cheios; não é a cópia de um esquema da Orange.
+  Potência e caixa são aproximações.
+- **Repente e Catedral**: algoritmos próprios no estilo dos originais, não o código deles.
+
+Os estágios não lineares rodam com sobreamostragem de 4x.
+
+## Módulos
+
+| Arquivo | Papel |
+|---|---|
+| `src/dsp/fuzz.rs` | os dois fuzzes |
+| `src/dsp/amp.rs` | amp e caixa |
+| `src/dsp/modulation.rs` | chorus e delay |
+| `src/dsp/reverb.rs` | mola, placa e salão |
+| `src/dsp/mod.rs` | a cadeia completa |
+| `src/editor/` | interface egui, toda desenhada em vetor |
+| `src/lib.rs` | parâmetros e casca VST3 |
+
+Orange, Big Muff, Fuzz Face, Universal Audio e TC Electronic são marcas dos seus donos, citadas
+só como inspiração. Este projeto não tem vínculo com elas.
