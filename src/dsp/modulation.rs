@@ -24,8 +24,9 @@ impl Calcadao {
         }
     }
 
-    /// Devolve o sinal já misturado. `mix` em 1 é metade seco, metade ondas.
-    pub fn process(&mut self, x: f64, rate_hz: f64, depth: f64, mix: f64) -> [f64; 2] {
+    /// Devolve o sinal já misturado. `mix` em 1 é metade seco, metade ondas. As ondas nascem
+    /// da soma dos lados; o sinal seco continua estéreo.
+    pub fn process(&mut self, x: [f64; 2], rate_hz: f64, depth: f64, mix: f64) -> [f64; 2] {
         self.phase = (self.phase + rate_hz / self.fs).fract();
         // Menos excursão em velocidades altas, para a desafinação não crescer junto.
         let sweep = depth * 0.0032 / (1.0 + 0.8 * rate_hz);
@@ -37,8 +38,8 @@ impl Calcadao {
             wet[0] += pan * self.line.read((base + sweep * lfo) * self.fs);
             wet[1] += (1.2 - pan) * self.line.read((base - sweep * lfo) * self.fs);
         }
-        self.line.push(self.low_cut.hp(x));
-        std::array::from_fn(|c| (1.0 - 0.3 * mix) * x + 0.55 * mix * self.high_cut[c].lp(wet[c]))
+        self.line.push(self.low_cut.hp(0.5 * (x[0] + x[1])));
+        std::array::from_fn(|c| (1.0 - 0.3 * mix) * x[c] + 0.55 * mix * self.high_cut[c].lp(wet[c]))
     }
 }
 

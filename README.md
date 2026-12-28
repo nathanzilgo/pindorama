@@ -5,6 +5,8 @@ da cultura brasileira.
 
     guitarra → TROPICÁLIA → MANGUEBEAT → TRIO ELÉTRICO → CALÇADÃO → REPENTE → PEDRA DO INGÁ
 
+Essa é a ordem de fábrica; dá para mudar arrastando.
+
 | Peça | Inspirado em | Referência |
 |---|---|---|
 | **Tropicália** | Fuzz Face | O fuzz dos Mutantes e a Tropicália de 1968 |
@@ -41,6 +43,10 @@ com ASIO é preciso cumprir uma das duas. ASIO é marca da Steinberg Media Techn
 ## Uso
 
 - Arraste os botões na vertical. Shift dá ajuste fino, duplo clique volta ao padrão.
+- Arraste as peças na faixa do topo para mudar a ordem dos pedais e do amp. Clique duplo volta à
+  ordem de fábrica. A caixa 4x12 anda junto com o amp. Fuzz, Muff e amp são mono.
+- O medidor de **entrada** mostra o que chega da placa, antes do botão; o de **saída**, o que sai
+  do plugin. Se aparecer CLIPPING na entrada, baixe o ganho da placa.
 - **Desafio**, no Repente, alterna as repetições entre esquerda e direita.
 - **Sync** segue o andamento da DAW e ignora o botão de tempo.
 - Desligue a **Caixa 4x12** para usar o seu próprio IR.

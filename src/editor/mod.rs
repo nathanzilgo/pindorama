@@ -3,9 +3,9 @@
 
 mod canvas;
 
-use crate::PindoramaParams;
 use crate::audio::{self, Choice, Session};
-use atomic_float::AtomicF32;
+use crate::dsp::Block;
+use crate::{Meter, Meters, PindoramaParams};
 use canvas::{Canvas, HEIGHT, KnobStyle, TITLE_FONT, WIDTH, hex};
 use egui::{Align2, Color32, FontData, FontDefinitions, FontFamily, vec2};
 use nice_plug::context::gui::GuiContext;
@@ -19,7 +19,7 @@ use nice_plug_egui::{
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MIN_SIZE: LogicalSize<f32> = LogicalSize::new(WIDTH * 0.6, HEIGHT * 0.6);
 
@@ -29,11 +29,19 @@ const YELLOW: Color32 = hex(0xFFC928);
 const PEDAL_W: f32 = 206.0;
 const PEDAL_H: f32 = 330.0;
 const PEDAL_Y: f32 = 322.0;
+const CHAIN_X: f32 = 212.0;
+const CHAIN_STEP: f32 = 84.0;
+
+/// Fundo de escala, com folga para o arredondamento da placa.
+const CLIP: f32 = 0.999;
+const CLIP_HOLD: Duration = Duration::from_millis(1500);
 
 const STORY_HOME: &str = "PINDORAMA, “terra das palmeiras” em tupi, é um dos nomes desta terra \
     antes de Brasil. Passe o mouse sobre cada peça para conhecer a história dela.";
 const STORY_AMP: &str = "TRIO ELÉTRICO · No carnaval de 1950, em Salvador, Dodô e Osmar ligaram \
     seus paus elétricos num Ford 1929 com alto-falantes. A rua virou palco.";
+const STORY_CHAIN: &str = "ORDEM · Arraste uma peça para mudar o caminho do som. Clique duplo \
+    volta à ordem de fábrica. Fuzz e amp são mono: juntam os lados do que vier antes.";
 const STORIES: [&str; 5] = [
     "TROPICÁLIA · Em 1968 o fuzz dos Mutantes, com pedais feitos em casa por Cláudio César Dias \
      Baptista, misturou guitarra e baião e escandalizou os festivais.",
@@ -49,7 +57,9 @@ const STORIES: [&str; 5] = [
 
 pub struct PindoramaEditor {
     params: Arc<PindoramaParams>,
-    level: Arc<AtomicF32>,
+    meters: Arc<Meters>,
+    /// Último clipping visto na entrada e na saída.
+    clipped: [Option<Instant>; 2],
     context: Option<GuiContext>,
     /// Fase do desenho das ondas do calçadão.
     wave: f32,
@@ -84,7 +94,7 @@ impl AudioMenu {
 
 pub fn create(
     params: Arc<PindoramaParams>,
-    level: Arc<AtomicF32>,
+    meters: Arc<Meters>,
 ) -> Option<EguiEditor<PindoramaEditor>> {
     let mut hint = ResizeHint::resizable()
         .with_min_logical_size(MIN_SIZE)
@@ -103,7 +113,8 @@ pub fn create(
             .with_resize_hint(hint),
         PindoramaEditor {
             params,
-            level,
+            meters,
+            clipped: [None; 2],
             context: None,
             wave: 0.0,
             session,
@@ -150,6 +161,10 @@ impl NiceEguiApp for PindoramaEditor {
         _frame: &mut Frame,
     ) -> Result<(), baseview::HandlerError> {
         egui_ctx.set_fonts(fonts());
+        // Picos de quando a janela estava fechada não contam.
+        for meter in [&self.meters.input, &self.meters.output] {
+            meter.peak.store(0.0, Ordering::Relaxed);
+        }
         self.context = Some(nice_gui_ctx);
         Ok(())
     }
@@ -172,7 +187,13 @@ impl NiceEguiApp for PindoramaEditor {
         if !ui.input(|i| i.pointer.any_down()) {
             self.save_knobs();
         }
-        let level = self.level.load(Ordering::Relaxed);
+        let meters = self.meters.clone();
+        let level = meters.output.level.load(Ordering::Relaxed);
+        for (clipped, meter) in self.clipped.iter_mut().zip([&meters.input, &meters.output]) {
+            if meter.peak.swap(0.0, Ordering::Relaxed) >= CLIP {
+                *clipped = Some(Instant::now());
+            }
+        }
 
         ResizableWindow::new("janela")
             .min_size(vec2(MIN_SIZE.width, MIN_SIZE.height))
@@ -186,9 +207,13 @@ impl NiceEguiApp for PindoramaEditor {
                     return;
                 }
                 header(&c, &p);
+                let recent = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < CLIP_HOLD);
+                meter(&c, 868.0, &meters.input, recent(self.clipped[0]));
+                meter(&c, 1014.0, &meters.output, recent(self.clipped[1]));
+                let order = chain(&c, &p);
                 if let Some(session) = &self.session
                     && c.chip(
-                        [838.0, 14.0, 104.0, 24.0],
+                        [722.0, 14.0, 92.0, 24.0],
                         "configurações",
                         "CONFIGURAÇÕES",
                         false,
@@ -200,18 +225,34 @@ impl NiceEguiApp for PindoramaEditor {
                 }
                 amp(&c, &p, level);
                 let x = |i: usize| 17.0 + i as f32 * (PEDAL_W + 14.0);
-                tropicalia(&mut c, &p, x(0));
-                manguebeat(&c, &p, x(1));
-                calcadao(&mut c, &p, x(2), self.wave);
-                repente(&c, &p, x(3));
-                inga(&c, &p, x(4));
+                // Os pedais aparecem na ordem em que o som passa por eles.
+                let pedals: Vec<Block> = order.into_iter().filter(|b| *b != Block::Amp).collect();
+                for (i, pedal) in pedals.iter().enumerate() {
+                    match pedal {
+                        Block::Tropicalia => tropicalia(&mut c, &p, x(i)),
+                        Block::Mangue => manguebeat(&c, &p, x(i)),
+                        Block::Calcadao => calcadao(&mut c, &p, x(i), self.wave),
+                        Block::Repente => repente(&c, &p, x(i)),
+                        Block::Inga => inga(&c, &p, x(i)),
+                        Block::Amp => {}
+                    }
+                }
 
                 let story = if c.hovering([16.0, 52.0, 1088.0, 256.0]) {
                     STORY_AMP
+                } else if c.hovering([CHAIN_X, 10.0, 6.0 * CHAIN_STEP, 32.0]) {
+                    STORY_CHAIN
                 } else {
                     (0..5)
                         .find(|&i| c.hovering([x(i), PEDAL_Y, PEDAL_W, PEDAL_H]))
-                        .map_or(STORY_HOME, |i| STORIES[i])
+                        .map_or(STORY_HOME, |i| match pedals[i] {
+                            Block::Tropicalia => STORIES[0],
+                            Block::Mangue => STORIES[1],
+                            Block::Calcadao => STORIES[2],
+                            Block::Repente => STORIES[3],
+                            Block::Inga => STORIES[4],
+                            Block::Amp => STORY_AMP,
+                        })
                 };
                 c.rect([0.0, 664.0, WIDTH, 36.0], 0.0, hex(0x0B1F1A));
                 c.label(
@@ -376,15 +417,6 @@ fn header(c: &Canvas, p: &PindoramaParams) {
         c.line(&[tip(0.0), tip(0.35), tip(0.7), tip(1.0)], 3.0, green);
     }
     c.title(60.0, 26.0, 30.0, Align2::LEFT_CENTER, "PINDORAMA", YELLOW);
-    let tag = "amp e pedais de guitarra com sotaque brasileiro";
-    c.label(
-        206.0,
-        30.0,
-        12.0,
-        Align2::LEFT_CENTER,
-        tag,
-        CREAM.gamma_multiply(0.75),
-    );
 
     let style = KnobStyle {
         body: hex(0x1F4A3F),
@@ -392,8 +424,111 @@ fn header(c: &Canvas, p: &PindoramaParams) {
         pointer: YELLOW,
         label: CREAM,
     };
-    c.knob(&p.input, [990.0, 19.0], 12.0, "ENTRADA", style);
-    c.knob(&p.output, [1064.0, 19.0], 12.0, "SAÍDA", style);
+    c.knob(&p.input, [842.0, 19.0], 12.0, "ENTRADA", style);
+    c.knob(&p.output, [988.0, 19.0], 12.0, "SAÍDA", style);
+}
+
+/// Barra de -48 dB a 0 dB com o valor embaixo. No clipping, tudo vira aviso.
+fn meter(c: &Canvas, x: f32, meter: &Meter, clipped: bool) {
+    let db = util::gain_to_db(meter.level.load(Ordering::Relaxed));
+    let red = hex(0xFF4B3A);
+    const BARS: usize = 20;
+    c.rect([x, 10.0, BARS as f32 * 4.0 + 3.0, 15.0], 3.0, hex(0x0A1B17));
+    for i in 0..BARS {
+        let from = i as f32 * 2.4 - 48.0;
+        let color = match from {
+            _ if clipped || from >= -3.0 => red,
+            -12.0.. => YELLOW,
+            _ => hex(0x35C46A),
+        };
+        let lit = clipped || db > from;
+        let color = if lit {
+            color
+        } else {
+            color.lerp_to_gamma(INK, 0.75)
+        };
+        c.rect([x + 2.0 + i as f32 * 4.0, 12.0, 3.0, 11.0], 0.5, color);
+    }
+    let (text, color) = if clipped {
+        ("CLIPPING".to_string(), red)
+    } else if db > -60.0 {
+        (format!("{db:.0} dB"), CREAM)
+    } else {
+        ("sem sinal".to_string(), CREAM.gamma_multiply(0.6))
+    };
+    c.label(x + 41.5, 36.0, 10.5, Align2::CENTER_CENTER, &text, color);
+}
+
+/// Faixa com a ordem das peças. Devolve a ordem a desenhar, que durante o arraste já é a nova.
+fn chain(c: &Canvas, p: &PindoramaParams) -> [Block; 6] {
+    let set = |index: usize| {
+        c.setter.begin_set_parameter(&p.order);
+        c.setter.set_parameter(&p.order, index as i32);
+        c.setter.end_set_parameter(&p.order);
+    };
+    let mut order = Block::order(p.order.value() as usize);
+    let look = |block| match block {
+        Block::Tropicalia => ("TROPICÁLIA", hex(0xF2437A), p.tropicalia_on.value()),
+        Block::Mangue => ("MANGUEBEAT", hex(0xB6E32B), p.mangue_on.value()),
+        Block::Amp => ("AMP", hex(0xEF6A1A), true),
+        Block::Calcadao => ("CALÇADÃO", hex(0xF3F0E8), p.calcadao_on.value()),
+        Block::Repente => ("REPENTE", hex(0xE9D8A6), p.repente_on.value()),
+        Block::Inga => ("INGÁ", hex(0xE0404A), p.inga_on.value()),
+    };
+    let slot = |i: usize| CHAIN_X + i as f32 * CHAIN_STEP;
+    const W: f32 = CHAIN_STEP - 10.0;
+
+    let mut held = None;
+    for (i, block) in order.into_iter().enumerate() {
+        let id = format!("ordem {block:?}");
+        let response = c.interact(
+            c.area(slot(i), 14.0, W, 24.0),
+            &id,
+            egui::Sense::click_and_drag(),
+        );
+        if response.double_clicked() {
+            set(0);
+        }
+        if (response.dragged() || response.drag_stopped())
+            && let Some([x, _]) = c.pointer()
+        {
+            held = Some((i, block, x, response.drag_stopped()));
+        }
+    }
+    if let Some((from, _, x, dropped)) = held {
+        let to = (((x - CHAIN_X) / CHAIN_STEP).max(0.0) as usize).min(5);
+        if from < to {
+            order[from..=to].rotate_left(1);
+        } else {
+            order[to..=from].rotate_right(1);
+        }
+        if dropped && from != to {
+            set(Block::order_index(&order));
+        }
+    }
+
+    let draw = |block, x: f32| {
+        let (name, color, on) = look(block);
+        let paper = hex(0x0F2F28);
+        let area = [x, 14.0, W, 24.0];
+        c.rect(area, 5.0, if on { color } else { paper });
+        c.frame(area, 5.0, 1.2, color);
+        let ink = if on { INK } else { color };
+        c.label(x + W / 2.0, 26.0, 10.0, Align2::CENTER_CENTER, name, ink);
+    };
+    for (i, block) in order.into_iter().enumerate() {
+        if i > 0 {
+            let x = slot(i) - 7.5;
+            c.convex(&[[x, 22.5], [x + 5.0, 26.0], [x, 29.5]], CREAM);
+        }
+        if held.is_none_or(|(_, b, ..)| b != block) {
+            draw(block, slot(i));
+        }
+    }
+    if let Some((_, block, x, _)) = held {
+        draw(block, (x - W / 2.0).clamp(slot(0), slot(5)));
+    }
+    order
 }
 
 fn amp(c: &Canvas, p: &PindoramaParams, level: f32) {

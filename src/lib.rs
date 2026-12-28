@@ -7,7 +7,7 @@ mod editor;
 pub use audio::run_standalone;
 
 use atomic_float::AtomicF32;
-use dsp::{DelayKind, Engine, Repente, ReverbKind, Settings};
+use dsp::{Block, DelayKind, Engine, Repente, ReverbKind, Settings};
 use nice_plug::prelude::*;
 use nice_plug_egui::EguiEditor;
 use std::ops::Range;
@@ -48,6 +48,10 @@ impl Sync {
 
 #[derive(Params)]
 pub struct PindoramaParams {
+    /// Número da ordem das peças; ver [`Block::order`].
+    #[id = "order"]
+    order: IntParam,
+
     #[id = "input"]
     input: FloatParam,
     #[id = "output"]
@@ -140,7 +144,13 @@ fn skewed(name: &str, default: f32, min: f32, max: f32, unit: &'static str) -> F
 
 impl Default for PindoramaParams {
     fn default() -> Self {
+        let last = Block::ORDERS as i32 - 1;
         Self {
+            // Cada troca corta o som por um instante, então não serve para automação.
+            order: IntParam::new("Ordem", 0, IntRange::Linear { min: 0, max: last })
+                .non_automatable()
+                .hide_in_generic_ui(),
+
             input: trim("Entrada"),
             output: trim("Saída"),
 
@@ -191,6 +201,7 @@ impl PindoramaParams {
             None => self.repente_time.value() as f64 / 1000.0,
         };
         Settings {
+            order: Block::order(self.order.value() as usize),
             input: self.input.value() as f64,
             output: self.output.value() as f64,
             tropicalia_on: self.tropicalia_on.value(),
@@ -226,14 +237,37 @@ impl PindoramaParams {
     }
 }
 
+/// O que um medidor da interface mostra.
+#[derive(Default)]
+pub struct Meter {
+    /// Pico recente, que cai aos poucos.
+    level: AtomicF32,
+    /// Maior pico desde a última leitura da interface, para nenhum clipping passar batido.
+    peak: AtomicF32,
+}
+
+impl Meter {
+    fn feed(&self, peak: f32, decay: f32) {
+        let held = self.level.load(Ordering::Relaxed) * decay;
+        self.level.store(held.max(peak), Ordering::Relaxed);
+        self.peak.fetch_max(peak, Ordering::Relaxed);
+    }
+}
+
+#[derive(Default)]
+pub struct Meters {
+    /// O que chega da placa, antes do botão ENTRADA.
+    input: Meter,
+    output: Meter,
+}
+
 pub struct Pindorama {
     params: Arc<PindoramaParams>,
     engine: Option<Engine>,
     sample_rate: f32,
     /// Canais da entrada que levam a guitarra.
     guitar: Range<usize>,
-    /// Pico recente da saída, para as lâmpadas do trio elétrico.
-    level: Arc<AtomicF32>,
+    meters: Arc<Meters>,
 }
 
 impl Default for Pindorama {
@@ -248,7 +282,7 @@ impl Default for Pindorama {
             engine: None,
             sample_rate: 48000.0,
             guitar: 0..2,
-            level: Arc::default(),
+            meters: Arc::default(),
         }
     }
 }
@@ -292,7 +326,7 @@ impl Plugin for Pindorama {
     }
 
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
-        editor::create(self.params.clone(), self.level.clone())
+        editor::create(self.params.clone(), self.meters.clone())
     }
 
     fn activate(
@@ -321,9 +355,13 @@ impl Plugin for Pindorama {
         let tempo = context.transport().tempo.unwrap_or(120.0).max(1.0);
         let settings = self.params.settings(tempo);
 
-        let mut peak = 0f32;
+        let (mut peak_in, mut peak) = (0f32, 0f32);
         for mut frame in buffer.iter_samples() {
             // Em mono para estéreo o segundo canal chega zerado e não entra na média.
+            let guitar = frame.iter_mut().skip(self.guitar.start);
+            peak_in = guitar
+                .take(self.guitar.len())
+                .fold(peak_in, |m, s| m.max(s.abs()));
             let input = average(frame.iter_mut().map(|s| *s), &self.guitar);
             let [left, right] = engine.process(input, &settings);
             if frame.len() == 1 {
@@ -336,8 +374,8 @@ impl Plugin for Pindorama {
         }
 
         let decay = (-(buffer.samples() as f32) / (0.25 * self.sample_rate)).exp();
-        let held = self.level.load(Ordering::Relaxed) * decay;
-        self.level.store(held.max(peak), Ordering::Relaxed);
+        self.meters.input.feed(peak_in, decay);
+        self.meters.output.feed(peak, decay);
         ProcessStatus::KeepAlive
     }
 }

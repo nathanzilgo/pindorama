@@ -138,7 +138,7 @@ impl<'a> Canvas<'a> {
         self.put_text(x, y, anchor, text, font, color);
     }
 
-    fn interact(&self, area: Rect, id: &str, sense: Sense) -> Response {
+    pub fn interact(&self, area: Rect, id: &str, sense: Sense) -> Response {
         self.ui
             .interact(area, self.ui.scope_id().with(id), sense)
             .on_hover_cursor(CursorIcon::PointingHand)
@@ -330,6 +330,12 @@ impl<'a> Canvas<'a> {
         if self.chip(area, param.name(), text, param.value(), ink, paper) {
             self.toggle(param);
         }
+    }
+
+    /// Posição do ponteiro em coordenadas de projeto.
+    pub fn pointer(&self) -> Option<[f32; 2]> {
+        let p = self.ui.input(|i| i.pointer.interact_pos())? - self.origin;
+        Some([p.x / self.scale, p.y / self.scale])
     }
 
     pub fn hovering(&self, [x, y, w, h]: [f32; 4]) -> bool {
