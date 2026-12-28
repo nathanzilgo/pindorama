@@ -1,6 +1,6 @@
 //! Cadeia de sinal completa.
 //!
-//! entrada → TROPICÁLIA → MANGUEBEAT → TRIO ELÉTRICO → CALÇADÃO → REPENTE → CATEDRAL
+//! entrada → TROPICÁLIA → MANGUEBEAT → TRIO ELÉTRICO → CALÇADÃO → REPENTE → PEDRA DO INGÁ
 
 mod amp;
 mod fuzz;
@@ -12,7 +12,7 @@ use amp::{Amp, Cabinet};
 use fuzz::{Manguebeat, Tropicalia};
 use modulation::Calcadao;
 pub use modulation::{DelayKind, Repente};
-use reverb::Catedral;
+use reverb::Inga;
 pub use reverb::ReverbKind;
 use util::{Glide, Oversampler};
 
@@ -50,11 +50,11 @@ pub struct Settings {
     pub repente_mix: f64,
     pub repente_duel: bool,
 
-    pub catedral_on: bool,
-    pub catedral_kind: ReverbKind,
-    pub catedral_decay: f64,
-    pub catedral_tone: f64,
-    pub catedral_mix: f64,
+    pub inga_on: bool,
+    pub inga_kind: ReverbKind,
+    pub inga_decay: f64,
+    pub inga_tone: f64,
+    pub inga_mix: f64,
 }
 
 impl Settings {
@@ -69,8 +69,8 @@ impl Settings {
         }
         glide!(input output tropicalia_fuzz tropicalia_volume mangue_sustain mangue_tone
             mangue_volume amp_gain amp_bass amp_mid amp_treble amp_master calcadao_rate
-            calcadao_depth calcadao_mix repente_feedback repente_mix catedral_decay
-            catedral_tone catedral_mix);
+            calcadao_depth calcadao_mix repente_feedback repente_mix inga_decay
+            inga_tone inga_mix);
     }
 }
 
@@ -81,7 +81,7 @@ struct Switches {
     cabinet: Glide,
     calcadao: Glide,
     repente: Glide,
-    catedral: Glide,
+    inga: Glide,
 }
 
 pub struct Engine {
@@ -98,7 +98,7 @@ pub struct Engine {
     cabinet: Cabinet,
     calcadao: Calcadao,
     repente: Repente,
-    catedral: Catedral,
+    inga: Inga,
     switches: Switches,
 }
 
@@ -125,14 +125,14 @@ impl Engine {
             cabinet: Cabinet::new(fs),
             calcadao: Calcadao::new(fs),
             repente: Repente::new(fs),
-            catedral: Catedral::new(fs),
+            inga: Inga::new(fs),
             switches: Switches {
                 tropicalia: switch(settings.tropicalia_on),
                 mangue: switch(settings.mangue_on),
                 cabinet: switch(settings.cabinet_on),
                 calcadao: switch(settings.calcadao_on),
                 repente: switch(settings.repente_on),
-                catedral: switch(settings.catedral_on),
+                inga: switch(settings.inga_on),
             },
         }
     }
@@ -150,7 +150,7 @@ impl Engine {
         let s = &self.now;
         self.amp.set_tone(s.amp_bass, s.amp_mid, s.amp_treble);
         self.repente.set_kind(s.repente_kind);
-        self.catedral.set(s.catedral_kind, s.catedral_tone);
+        self.inga.set(s.inga_kind, s.inga_tone);
     }
 
     pub fn process(&mut self, x: f64, target: &Settings) -> [f64; 2] {
@@ -208,9 +208,9 @@ impl Engine {
         );
         let y = blend(y, echo, s.repente_mix, on);
 
-        let on = sw.catedral.next(s.catedral_on as u8 as f64);
-        let tail = self.catedral.process(y.map(|v| v * on), s.catedral_decay);
-        let y = blend(y, tail, s.catedral_mix, on);
+        let on = sw.inga.next(s.inga_on as u8 as f64);
+        let tail = self.inga.process(y.map(|v| v * on), s.inga_decay);
+        let y = blend(y, tail, s.inga_mix, on);
 
         y.map(|v| v * s.output)
     }
@@ -279,11 +279,11 @@ mod tests {
             repente_feedback: 0.35,
             repente_mix: 0.3,
             repente_duel: false,
-            catedral_on: false,
-            catedral_kind: ReverbKind::Plate,
-            catedral_decay: 0.4,
-            catedral_tone: 0.6,
-            catedral_mix: 0.25,
+            inga_on: false,
+            inga_kind: ReverbKind::Plate,
+            inga_decay: 0.4,
+            inga_tone: 0.6,
+            inga_mix: 0.25,
         }
     }
 
@@ -333,11 +333,11 @@ mod tests {
                         repente_time: 0.02,
                         repente_feedback: 0.95 * knob,
                         repente_mix: knob,
-                        catedral_on: true,
-                        catedral_kind: rk,
-                        catedral_decay: knob,
-                        catedral_tone: knob,
-                        catedral_mix: knob,
+                        inga_on: true,
+                        inga_kind: rk,
+                        inga_decay: knob,
+                        inga_tone: knob,
+                        inga_mix: knob,
                         ..settings()
                     };
                     let peak = run(&s, &x, fs).iter().flatten().fold(0f64, |m, v| {
@@ -396,9 +396,9 @@ mod tests {
                 },
             ),
             (
-                "Catedral",
+                "Pedra do Ingá",
                 Settings {
-                    catedral_on: true,
+                    inga_on: true,
                     ..base
                 },
             ),
@@ -419,7 +419,7 @@ mod tests {
             &Settings {
                 calcadao_mix: 1.0,
                 repente_mix: 1.0,
-                catedral_mix: 1.0,
+                inga_mix: 1.0,
                 tropicalia_fuzz: 0.0,
                 mangue_sustain: 0.0,
                 ..settings()

@@ -3,7 +3,7 @@
 Plugin VST3 de guitarra em Rust: um amp valvulado e cinco pedais, cada um com uma referência
 da cultura brasileira.
 
-    guitarra → TROPICÁLIA → MANGUEBEAT → TRIO ELÉTRICO → CALÇADÃO → REPENTE → CATEDRAL
+    guitarra → TROPICÁLIA → MANGUEBEAT → TRIO ELÉTRICO → CALÇADÃO → REPENTE → PEDRA DO INGÁ
 
 | Peça | Inspirado em | Referência |
 |---|---|---|
@@ -12,7 +12,7 @@ da cultura brasileira.
 | **Trio Elétrico** | Orange com caixa 4x12 | Dodô e Osmar, Salvador, 1950 |
 | **Calçadão** | chorus de três vozes | As ondas de Copacabana |
 | **Repente** | delays da TC Electronic | Cantoria de viola e xilogravura de cordel |
-| **Catedral** | reverbs da Universal Audio | A catedral de Niemeyer em Brasília |
+| **Pedra do Ingá** | reverbs da Universal Audio | As gravuras rupestres de Ingá, na Paraíba |
 
 ## Compilar e instalar
 
@@ -44,7 +44,7 @@ com ASIO é preciso cumprir uma das duas. ASIO é marca da Steinberg Media Techn
 - **Desafio**, no Repente, alterna as repetições entre esquerda e direita.
 - **Sync** segue o andamento da DAW e ignora o botão de tempo.
 - Desligue a **Caixa 4x12** para usar o seu próprio IR.
-- Desligar o Repente ou a Catedral deixa a cauda terminar.
+- Desligar o Repente ou a Pedra do Ingá deixa a cauda terminar.
 
 ## O que é modelo e o que é aproximação
 
@@ -54,7 +54,7 @@ com ASIO é preciso cumprir uma das duas. ASIO é marca da Steinberg Media Techn
 - **Trio Elétrico**: três estágios 12AX7 pelas equações de Koren e tone stack FMV exato. Os
   valores foram escolhidos para a voz de médios cheios; não é a cópia de um esquema da Orange.
   Potência e caixa são aproximações.
-- **Repente e Catedral**: algoritmos próprios no estilo dos originais, não o código deles.
+- **Repente e Pedra do Ingá**: algoritmos próprios no estilo dos originais, não o código deles.
 
 Os estágios não lineares rodam com sobreamostragem de 4x.
 

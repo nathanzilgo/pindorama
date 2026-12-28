@@ -1,4 +1,4 @@
-//! CATEDRAL: reverb estéreo com mola, placa e salão.
+//! PEDRA DO INGÁ: reverb estéreo com mola, placa e salão.
 
 use super::util::{DelayLine, OnePole};
 use nice_plug::prelude::Enum;
@@ -178,7 +178,7 @@ impl Spring {
     }
 }
 
-pub struct Catedral {
+pub struct Inga {
     kind: ReverbKind,
     tank: Tank,
     springs: [Spring; 2],
@@ -186,7 +186,7 @@ pub struct Catedral {
     fs: f64,
 }
 
-impl Catedral {
+impl Inga {
     pub fn new(fs: f64) -> Self {
         Self {
             kind: ReverbKind::Plate,
@@ -250,9 +250,9 @@ mod tests {
     fn decay_time_matches_the_knob() {
         let fs = 48000.0;
         for kind in [ReverbKind::Spring, ReverbKind::Plate, ReverbKind::Hall] {
-            let mut r = Catedral::new(fs);
+            let mut r = Inga::new(fs);
             r.set(kind, 1.0);
-            let rt60 = Catedral::rt60(kind, 0.5);
+            let rt60 = Inga::rt60(kind, 0.5);
             let y: Vec<f64> = (0..(fs * rt60) as usize)
                 .map(|i| r.process([(i == 0) as u8 as f64; 2], 0.5)[0])
                 .collect();

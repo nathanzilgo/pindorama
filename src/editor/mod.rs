@@ -43,8 +43,8 @@ const STORIES: [&str; 5] = [
      Aqui elas andam na velocidade do chorus.",
     "REPENTE · Dois violeiros improvisam e um responde ao outro. Ligue o DESAFIO e as repetições \
      se alternam entre os lados. A arte vem da xilogravura de cordel.",
-    "CATEDRAL · As 16 colunas curvas de Oscar Niemeyer em Brasília e os vitrais de Marianne \
-     Peretti. Um lugar feito de concreto, luz e eco.",
+    "PEDRA DO INGÁ · Na Paraíba, um paredão à beira do riacho Bacamarte guarda gravuras que ninguém \
+     decifrou. Itacoatiara, em tupi, é pedra riscada. Aqui, a pedra devolve o eco.",
 ];
 
 pub struct PindoramaEditor {
@@ -204,7 +204,7 @@ impl NiceEguiApp for PindoramaEditor {
                 manguebeat(&c, &p, x(1));
                 calcadao(&mut c, &p, x(2), self.wave);
                 repente(&c, &p, x(3));
-                catedral(&c, &p, x(4));
+                inga(&c, &p, x(4));
 
                 let story = if c.hovering([16.0, 52.0, 1088.0, 256.0]) {
                     STORY_AMP
@@ -925,79 +925,171 @@ fn repente(c: &Canvas, p: &PindoramaParams, x: f32) {
     );
 }
 
-fn catedral(c: &Canvas, p: &PindoramaParams, x: f32) {
-    let night = hex(0x14275C);
-    pedal_box(c, x, night, hex(0x0A1433));
+/// O paredão gravado da Pedra do Ingá, num pedal com as cores da bandeira da Paraíba.
+fn inga(c: &Canvas, p: &PindoramaParams, x: f32) {
+    let (red, black) = (hex(0xB3131F), hex(0x120D0C));
+    pedal_box(c, x, red, black);
     let cx = x + PEDAL_W / 2.0;
     let style = KnobStyle {
-        body: hex(0xF1F3F8),
-        rim: hex(0x0A1433),
-        pointer: hex(0x2456C7),
-        label: hex(0xE4EAF8),
+        body: black,
+        rim: hex(0x3A2C28),
+        pointer: YELLOW,
+        label: CREAM,
     };
     for (param, dx, label) in [
-        (&p.catedral_decay, -64.0, "DECAIM."),
-        (&p.catedral_tone, 0.0, "TOM"),
-        (&p.catedral_mix, 64.0, "MIX"),
+        (&p.inga_decay, -64.0, "DECAIM."),
+        (&p.inga_tone, 0.0, "TOM"),
+        (&p.inga_mix, 64.0, "MIX"),
     ] {
         c.knob(param, [cx + dx, PEDAL_Y + 38.0], 21.0, label, style);
     }
 
-    // Colunas hiperbólicas com vitrais entre elas.
-    let (top, bottom) = (PEDAL_Y + 88.0, PEDAL_Y + 184.0);
-    let column = |i: f32| -> Vec<[f32; 2]> {
-        (0..=16)
-            .map(|k| {
-                let t = k as f32 / 16.0;
-                let d = (t - 0.22) / 0.78;
-                let radius = 24.0 * (1.0 + 9.0 * d * d).sqrt();
-                // Projeção de colunas igualmente espaçadas num círculo.
-                [
-                    cx + radius * (i / 8.0 * PI / 2.0).sin(),
-                    top + t * (bottom - top),
-                ]
+    // Paredão de gnaisse à beira do riacho.
+    let (stone, groove, shine) = (hex(0xA8988A), hex(0x43362F), hex(0xCDBFB0));
+    let top = PEDAL_Y + 82.0;
+    c.rect([x + 3.0, top, PEDAL_W - 6.0, 108.0], 0.0, black);
+    let crest = [
+        [0.0, 16.0],
+        [22.0, 9.0],
+        [52.0, 5.0],
+        [96.0, 3.0],
+        [140.0, 5.0],
+        [176.0, 10.0],
+        [200.0, 19.0],
+    ];
+    let at = |dy: f32| crest.map(|[u, v]| [x + 3.0 + u, top + v + dy]);
+    let foot = crest.map(|[u, _]| [x + 3.0 + u, top + 92.0]);
+    c.ribbon(&at(0.0), &foot, shine);
+    c.ribbon(&at(3.0), &foot, stone);
+
+    // Cada sulco tem uma borda clara embaixo, como pedra talhada sob o sol.
+    let carve = |points: &[[f32; 2]], width: f32| {
+        let lit: Vec<_> = points.iter().map(|q| [q[0] + 0.8, q[1] + 1.2]).collect();
+        c.line(&lit, width, shine);
+        c.line(points, width, groove);
+    };
+    let dot = |px: f32, py: f32, r: f32| {
+        c.circle(px + 0.7, py + 1.1, r, shine);
+        c.circle(px, py, r, groove);
+    };
+    let arc = |px: f32, py: f32, r0: f32, r1: f32, turns: f32| -> Vec<[f32; 2]> {
+        (0..=48)
+            .map(|i| {
+                let t = i as f32 / 48.0;
+                let (a, r) = (t * turns * TAU, r0 + (r1 - r0) * t);
+                [px + a.cos() * r, py + a.sin() * r]
             })
             .collect()
     };
-    let glass = [hex(0x2FA8E0), hex(0x1F6FD0), hex(0x35C4A0), hex(0x8FD3F4)];
-    for i in 0..8 {
-        let a = i as f32 * 2.0 - 8.0;
-        c.ribbon(&column(a)[2..], &column(a + 2.0)[2..], glass[(i * 3) % 4]);
+    // A fileira de pontos que corre no alto do painel.
+    for i in 0..17 {
+        let u = i as f32 / 16.0;
+        let sag = (u * 2.0 - 1.0).powi(2) * 9.0;
+        dot(x + 19.0 + u * 168.0, top + 14.0 + sag, 1.9);
     }
-    for i in 0..=8 {
-        c.line(&column(i as f32 * 2.0 - 8.0), 3.4, hex(0xF6F8FC));
-    }
-    c.ellipse(cx, top + 21.0, 25.0, 4.0, hex(0xF6F8FC));
-    c.line(&[[cx, top + 20.0], [cx, top - 8.0]], 1.8, hex(0xF6F8FC));
-    c.line(
-        &[[cx - 5.0, top - 1.0], [cx + 5.0, top - 1.0]],
-        1.8,
-        hex(0xF6F8FC),
+    let y = top + 50.0;
+    // Espiral.
+    carve(&arc(x + 34.0, y, 1.5, 15.0, 2.6), 2.4);
+    // Figura de braços abertos.
+    let man = x + 69.0;
+    c.ring(man + 0.7, y - 15.0, 4.0, 2.2, shine);
+    c.ring(man, y - 16.0, 4.0, 2.2, groove);
+    carve(&[[man, y - 12.0], [man, y + 7.0]], 2.4);
+    carve(
+        &[
+            [man - 11.0, y - 12.0],
+            [man - 9.0, y - 4.0],
+            [man + 9.0, y - 4.0],
+            [man + 11.0, y - 12.0],
+        ],
+        2.4,
     );
-    c.ellipse(cx, bottom + 1.0, 84.0, 5.0, hex(0x2A4A9C));
+    carve(
+        &[[man - 9.0, y + 18.0], [man, y + 7.0], [man + 9.0, y + 18.0]],
+        2.4,
+    );
+    // Sol de raios longos.
+    let sun = x + 105.0;
+    for i in 0..12 {
+        let (sin, cos) = (i as f32 / 12.0 * TAU).sin_cos();
+        carve(
+            &[
+                [sun + cos * 9.5, y + sin * 9.5],
+                [sun + cos * 16.5, y + sin * 16.5],
+            ],
+            2.0,
+        );
+    }
+    carve(&arc(sun, y, 6.0, 6.0, 1.0), 2.2);
+    dot(sun, y, 1.8);
+    // Haste com folhas.
+    let stem = x + 139.0;
+    carve(&[[stem, y - 17.0], [stem, y + 18.0]], 2.4);
+    for dy in [-9.0, 0.0, 9.0] {
+        carve(
+            &[
+                [stem - 9.0, y + dy - 6.0],
+                [stem, y + dy],
+                [stem + 9.0, y + dy - 6.0],
+            ],
+            2.2,
+        );
+    }
+    // Círculos concêntricos.
+    for r in [5.0, 10.5, 16.0] {
+        carve(&arc(x + 173.0, y, r, r, 1.0), 2.2);
+    }
+    // Ziguezague rente à água.
+    let zigzag: Vec<_> = (0..=24)
+        .map(|i| {
+            let dy = if i % 2 == 0 { 0.0 } else { -6.0 };
+            [x + 19.0 + i as f32 * 7.0, top + 82.0 + dy]
+        })
+        .collect();
+    carve(&zigzag, 1.8);
+
+    // Riacho Bacamarte.
+    c.rect(
+        [x + 3.0, top + 90.0, PEDAL_W - 6.0, 18.0],
+        0.0,
+        hex(0x1E5C6B),
+    );
+    for (row, shift) in [(0.0, 0.0), (1.0, 2.2)] {
+        let ripple: Vec<_> = (0..=40)
+            .map(|i| {
+                let u = i as f32 / 40.0;
+                let dy = 1.4 * (u * 9.0 * TAU + shift).sin();
+                [x + 5.0 + u * (PEDAL_W - 10.0), top + 95.0 + row * 7.0 + dy]
+            })
+            .collect();
+        c.line(&ripple, 1.3, hex(0x7CC0C8));
+    }
 
     let row = [x + 15.0, PEDAL_Y + 196.0, PEDAL_W - 27.0, 18.0];
-    c.selector(&p.catedral_kind, row, hex(0xE4EAF8), night);
+    c.selector(&p.inga_kind, row, CREAM, red);
+    let center = Align2::CENTER_CENTER;
     c.title(
-        cx,
-        PEDAL_Y + 238.0,
-        33.0,
-        Align2::CENTER_CENTER,
-        "CATEDRAL",
-        hex(0xF6F8FC),
+        cx + 1.5,
+        PEDAL_Y + 239.5,
+        31.0,
+        center,
+        "PEDRA DO INGÁ",
+        black,
     );
-    c.label(
-        cx,
-        PEDAL_Y + 261.0,
-        11.5,
-        Align2::CENTER_CENTER,
-        "reverb de Brasília",
-        hex(0xE4EAF8),
-    );
+    c.title(cx, PEDAL_Y + 238.0, 31.0, center, "PEDRA DO INGÁ", CREAM);
+    let sub = "reverb do Agreste paraibano";
+    c.label(cx, PEDAL_Y + 261.0, 11.5, center, sub, CREAM);
+
+    // Bandeira da Paraíba: um terço preto, dois terços vermelhos e o NEGO.
+    let (fx, fy) = (x + 23.0, PEDAL_Y + 283.0);
+    c.rect([fx - 1.2, fy - 1.2, 38.4, 26.4], 1.5, CREAM);
+    c.rect([fx, fy, 36.0, 24.0], 0.0, hex(0xE0202C));
+    c.rect([fx, fy, 12.0, 24.0], 0.0, black);
+    c.label(fx + 24.0, fy + 12.0, 7.5, center, "NEGO", Color32::WHITE);
     c.footswitch(
-        &p.catedral_on,
+        &p.inga_on,
         [cx, PEDAL_Y + 295.0],
         [cx + 56.0, PEDAL_Y + 295.0],
-        hex(0x6FD3FF),
+        YELLOW,
     );
 }

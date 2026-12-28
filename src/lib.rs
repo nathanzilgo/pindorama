@@ -106,16 +106,17 @@ pub struct PindoramaParams {
     #[id = "rep_duel"]
     repente_duel: BoolParam,
 
+    // Os ids "cat_" vêm do nome antigo e ficam, para não perder ajustes já salvos.
     #[id = "cat_on"]
-    catedral_on: BoolParam,
+    inga_on: BoolParam,
     #[id = "cat_kind"]
-    catedral_kind: EnumParam<ReverbKind>,
+    inga_kind: EnumParam<ReverbKind>,
     #[id = "cat_decay"]
-    catedral_decay: FloatParam,
+    inga_decay: FloatParam,
     #[id = "cat_tone"]
-    catedral_tone: FloatParam,
+    inga_tone: FloatParam,
     #[id = "cat_mix"]
-    catedral_mix: FloatParam,
+    inga_mix: FloatParam,
 }
 
 /// Botão comum, mostrado de 0 a 10 como num amp de verdade.
@@ -174,11 +175,11 @@ impl Default for PindoramaParams {
             repente_mix: knob("Repente: Mix", 0.3),
             repente_duel: BoolParam::new("Repente: Desafio", false),
 
-            catedral_on: BoolParam::new("Catedral", false),
-            catedral_kind: EnumParam::new("Catedral: Tipo", ReverbKind::Plate),
-            catedral_decay: knob("Catedral: Decaimento", 0.4),
-            catedral_tone: knob("Catedral: Tom", 0.6),
-            catedral_mix: knob("Catedral: Mix", 0.25),
+            inga_on: BoolParam::new("Pedra do Ingá", false),
+            inga_kind: EnumParam::new("Pedra do Ingá: Tipo", ReverbKind::Plate),
+            inga_decay: knob("Pedra do Ingá: Decaimento", 0.4),
+            inga_tone: knob("Pedra do Ingá: Tom", 0.6),
+            inga_mix: knob("Pedra do Ingá: Mix", 0.25),
         }
     }
 }
@@ -216,11 +217,11 @@ impl PindoramaParams {
             repente_feedback: self.repente_feedback.value() as f64 * 0.95,
             repente_mix: self.repente_mix.value() as f64,
             repente_duel: self.repente_duel.value(),
-            catedral_on: self.catedral_on.value(),
-            catedral_kind: self.catedral_kind.value(),
-            catedral_decay: self.catedral_decay.value() as f64,
-            catedral_tone: self.catedral_tone.value() as f64,
-            catedral_mix: self.catedral_mix.value() as f64,
+            inga_on: self.inga_on.value(),
+            inga_kind: self.inga_kind.value(),
+            inga_decay: self.inga_decay.value() as f64,
+            inga_tone: self.inga_tone.value() as f64,
+            inga_mix: self.inga_mix.value() as f64,
         }
     }
 }
