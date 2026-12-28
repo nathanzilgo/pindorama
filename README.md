@@ -17,8 +17,9 @@ da cultura brasileira.
 ## Compilar e instalar
 
 ```powershell
-.\empacotar.ps1             # gera dist\Pindorama.vst3 e dist\Pindorama.exe
-.\empacotar.ps1 -Instalar   # também copia para a pasta VST3 (PowerShell como administrador)
+.\empacotar.ps1                # gera dist\Pindorama.vst3 e dist\Pindorama.exe
+.\empacotar.ps1 -Instalar      # também copia para a pasta VST3 (PowerShell como administrador)
+.\empacotar.ps1 -InstalarApp   # instala o app, com atalhos no menu Iniciar e na área de trabalho
 ```
 
 O `rust-toolchain.toml` fixa o Rust 1.95, exigido pelo egui 0.37. O `Pindorama.exe` é a versão
