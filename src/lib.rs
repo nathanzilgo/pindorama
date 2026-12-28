@@ -1,7 +1,10 @@
 //! PINDORAMA: amp e pedais de guitarra com sotaque brasileiro.
 
+mod audio;
 mod dsp;
 mod editor;
+
+pub use audio::run_standalone;
 
 use atomic_float::AtomicF32;
 use dsp::{DelayKind, Engine, Repente, ReverbKind, Settings};

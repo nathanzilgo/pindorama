@@ -22,7 +22,8 @@ da cultura brasileira.
 ```
 
 O `rust-toolchain.toml` fixa o Rust 1.95, exigido pelo egui 0.37. O `Pindorama.exe` é a versão
-que roda sem DAW; `Pindorama.exe --help` lista as opções de placa de som.
+que roda sem DAW. Na primeira vez ele abre o menu **Configurações**, onde você escolhe a entrada e
+a saída de som; a escolha fica em `Pindorama.cfg`, ao lado do programa.
 
 ## Uso
 
@@ -53,6 +54,7 @@ Os estágios não lineares rodam com sobreamostragem de 4x.
 | `src/dsp/modulation.rs` | chorus e delay |
 | `src/dsp/reverb.rs` | mola, placa e salão |
 | `src/dsp/mod.rs` | a cadeia completa |
+| `src/audio.rs` | placa de som do app sem DAW |
 | `src/editor/` | interface egui, toda desenhada em vetor |
 | `src/lib.rs` | parâmetros e casca VST3 |
 

@@ -2018,6 +2018,7 @@ name = "pindorama"
 version = "0.1.0"
 dependencies = [
  "atomic_float",
+ "cpal",
  "egui",
  "nice-plug",
  "nice-plug-egui",

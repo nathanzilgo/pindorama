@@ -251,7 +251,7 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    fn chip(
+    pub fn chip(
         &self,
         area: [f32; 4],
         id: &str,
@@ -268,7 +268,8 @@ impl<'a> Canvas<'a> {
         self.label(
             x + w / 2.0,
             y + h / 2.0,
-            9.5,
+            // Botões altos, como os do menu de áudio, levam letra maior.
+            if h > 26.0 { 13.0 } else { 9.5 },
             Align2::CENTER_CENTER,
             text,
             color,

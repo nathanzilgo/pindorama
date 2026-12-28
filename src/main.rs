@@ -1,3 +1,6 @@
+// Sem janela de console atrás do app.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 fn main() {
-    nice_plug::prelude::nice_export_standalone::<pindorama::Pindorama>();
+    pindorama::run_standalone();
 }

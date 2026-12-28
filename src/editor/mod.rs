@@ -4,6 +4,7 @@
 mod canvas;
 
 use crate::PindoramaParams;
+use crate::audio::{self, Choice, Session};
 use atomic_float::AtomicF32;
 use canvas::{Canvas, HEIGHT, KnobStyle, TITLE_FONT, WIDTH, hex};
 use egui::{Align2, Color32, FontData, FontDefinitions, FontFamily, vec2};
@@ -52,6 +53,29 @@ pub struct PindoramaEditor {
     context: Option<GuiContext>,
     /// Fase do desenho das ondas do calçadão.
     wave: f32,
+    /// Só existe no app avulso.
+    session: Option<Session>,
+    menu: Option<AudioMenu>,
+}
+
+/// Menu de áudio aberto: o que está ligado e o que foi marcado.
+struct AudioMenu {
+    inputs: Vec<String>,
+    outputs: Vec<String>,
+    choice: Choice,
+    error: Option<String>,
+}
+
+impl AudioMenu {
+    fn open(session: &Session) -> Self {
+        let (inputs, outputs) = audio::devices();
+        Self {
+            inputs,
+            outputs,
+            choice: session.choice.clone(),
+            error: session.error.clone(),
+        }
+    }
 }
 
 pub fn create(
@@ -62,6 +86,11 @@ pub fn create(
         .with_min_logical_size(MIN_SIZE)
         .with_aspect_ratio(WIDTH as u32, HEIGHT as u32);
     hint.preserve_aspect_ratio = true;
+    let session = audio::session();
+    let menu = session
+        .as_ref()
+        .filter(|s| s.first_run || s.error.is_some())
+        .map(AudioMenu::open);
     create_egui_editor(
         EguiEditorState::from_size(LogicalSize::new(WIDTH, HEIGHT), 1.0),
         RepaintNotifier::new(),
@@ -73,6 +102,8 @@ pub fn create(
             level,
             context: None,
             wave: 0.0,
+            session,
+            menu,
         },
     )
 }
@@ -124,7 +155,25 @@ impl NiceEguiApp for PindoramaEditor {
             .show(ui, |ui| {
                 let mut c = Canvas::new(ui, context.param_setter());
                 background(&c);
+                if let Some(menu) = &mut self.menu {
+                    if audio_menu(&c, menu) {
+                        self.menu = None;
+                    }
+                    return;
+                }
                 header(&c, &p);
+                if let Some(session) = &self.session
+                    && c.chip(
+                        [838.0, 14.0, 104.0, 24.0],
+                        "configurações",
+                        "CONFIGURAÇÕES",
+                        false,
+                        YELLOW,
+                        hex(0x0F2F28),
+                    )
+                {
+                    self.menu = Some(AudioMenu::open(session));
+                }
                 amp(&c, &p, level);
                 let x = |i: usize| 17.0 + i as f32 * (PEDAL_W + 14.0);
                 tropicalia(&mut c, &p, x(0));
@@ -173,6 +222,65 @@ fn background(c: &Canvas) {
             c.convex(&wedge, hex(0x143A31));
         }
     }
+}
+
+/// Desenha o menu e devolve `true` quando ele deve fechar.
+fn audio_menu(c: &Canvas, menu: &mut AudioMenu) -> bool {
+    let (panel, muted) = (hex(0x0B1F1A), CREAM.gamma_multiply(0.75));
+    c.rect([120.0, 60.0, 880.0, 580.0], 16.0, panel);
+    c.frame([120.0, 60.0, 880.0, 580.0], 16.0, 2.0, YELLOW);
+    let center = Align2::CENTER_CENTER;
+    c.title(560.0, 100.0, 34.0, center, "CONFIGURAÇÕES DE ÁUDIO", YELLOW);
+
+    let columns = [
+        (
+            150.0,
+            "ENTRADA (GUITARRA)",
+            "Nenhuma",
+            &menu.inputs,
+            &mut menu.choice.input,
+        ),
+        (
+            570.0,
+            "SAÍDA (FONES OU CAIXAS)",
+            "Padrão do Windows",
+            &menu.outputs,
+            &mut menu.choice.output,
+        ),
+    ];
+    for (x, title, none, devices, chosen) in columns {
+        c.label(x, 146.0, 14.0, Align2::LEFT_CENTER, title, CREAM);
+        // Com muitos dispositivos as linhas encolhem para caber.
+        let step = (330.0 / (devices.len() + 1) as f32).min(40.0);
+        let options = std::iter::once(None).chain(devices.iter().map(Some));
+        for (i, device) in options.enumerate() {
+            let area = [x, 164.0 + i as f32 * step, 400.0, step - 6.0];
+            let name = device.map_or(none, |d| d.as_str());
+            let on = chosen.as_ref() == device;
+            if c.chip(area, &format!("{title}{i}"), name, on, YELLOW, panel) {
+                *chosen = device.cloned();
+            }
+        }
+    }
+
+    let (text, color) = match &menu.error {
+        Some(error) => (error.as_str(), hex(0xFF7A66)),
+        None => (
+            "Prefira fones: um microfone na entrada com as caixas abertas dá microfonia.",
+            muted,
+        ),
+    };
+    c.label(560.0, 526.0, 13.5, center, text, color);
+    let note = "Para trocar de placa o app fecha e abre de novo, com os botões no padrão.";
+    c.label(560.0, 550.0, 12.0, center, note, muted);
+
+    let buttons = [("VOLTAR", 330.0, false), ("SALVAR E REABRIR", 570.0, true)];
+    let [back, save] =
+        buttons.map(|(text, x, on)| c.chip([x, 580.0, 220.0, 38.0], text, text, on, YELLOW, panel));
+    if save && let Err(e) = audio::save_and_restart(&menu.choice) {
+        menu.error = Some(format!("Não consegui salvar a escolha: {e}"));
+    }
+    back
 }
 
 fn header(c: &Canvas, p: &PindoramaParams) {
