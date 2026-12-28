@@ -23,8 +23,20 @@ da cultura brasileira.
 ```
 
 O `rust-toolchain.toml` fixa o Rust 1.95, exigido pelo egui 0.37. O `Pindorama.exe` é a versão
-que roda sem DAW. Na primeira vez ele abre o menu **Configurações**, onde você escolhe a entrada e
-a saída de som; a escolha fica em `Pindorama.cfg`, ao lado do programa.
+que roda sem DAW. Na primeira vez ele abre o menu **Configurações**, onde você escolhe a entrada, o
+canal da guitarra, a latência e a saída de som; a escolha fica em `Pindorama.cfg`, ao lado do programa.
+Os botões e pedais voltam como estavam quando o app foi fechado.
+
+### ASIO (opcional)
+
+Com ASIO o app deixa escolher o tamanho do buffer e responde mais rápido. O `empacotar.ps1` o
+inclui quando encontra estas duas pastas, que não vão para o repositório:
+
+- `ferramentas\ASIOSDK`: o [kit ASIO da Steinberg](https://www.steinberg.net/asiosdk).
+- `ferramentas\llvm`: `bin\libclang.dll` e `lib\clang` do [LLVM](https://github.com/llvm/llvm-project/releases).
+
+O kit é licenciado pela Steinberg (licença própria ou GPLv3). Para distribuir um `Pindorama.exe`
+com ASIO é preciso cumprir uma das duas. ASIO é marca da Steinberg Media Technologies GmbH.
 
 ## Uso
 

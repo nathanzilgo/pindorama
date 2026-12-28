@@ -10,6 +10,7 @@ use atomic_float::AtomicF32;
 use dsp::{DelayKind, Engine, Repente, ReverbKind, Settings};
 use nice_plug::prelude::*;
 use nice_plug_egui::EguiEditor;
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -228,21 +229,40 @@ pub struct Pindorama {
     params: Arc<PindoramaParams>,
     engine: Option<Engine>,
     sample_rate: f32,
-    input_channels: usize,
+    /// Canais da entrada que levam a guitarra.
+    guitar: Range<usize>,
     /// Pico recente da saída, para as lâmpadas do trio elétrico.
     level: Arc<AtomicF32>,
 }
 
 impl Default for Pindorama {
     fn default() -> Self {
+        let params: Arc<PindoramaParams> = Arc::default();
+        // Numa DAW quem guarda os botões é o projeto.
+        if audio::session().is_some() {
+            audio::restore_knobs(&params);
+        }
         Self {
-            params: Arc::default(),
+            params,
             engine: None,
             sample_rate: 48000.0,
-            input_channels: 2,
+            guitar: 0..2,
             level: Arc::default(),
         }
     }
+}
+
+/// O canal escolhido no app avulso, ou todos. Numa entrada mono não há o que escolher.
+fn guitar_channels(inputs: usize, chosen: Option<usize>) -> Range<usize> {
+    match chosen {
+        Some(channel) if channel < inputs && inputs > 1 => channel..channel + 1,
+        _ => 0..inputs,
+    }
+}
+
+fn average(frame: impl Iterator<Item = f32>, channels: &Range<usize>) -> f64 {
+    let picked = frame.skip(channels.start).take(channels.len());
+    picked.map(f64::from).sum::<f64>() / channels.len() as f64
 }
 
 const fn layout(inputs: u32, outputs: u32) -> AudioIOLayout {
@@ -281,7 +301,8 @@ impl Plugin for Pindorama {
         _context: &mut impl ActivateContext<Self>,
     ) -> bool {
         self.sample_rate = config.sample_rate;
-        self.input_channels = layout.main_input_channels.map_or(1, |n| n.get() as usize);
+        let inputs = layout.main_input_channels.map_or(1, |n| n.get() as usize);
+        self.guitar = guitar_channels(inputs, audio::session().and_then(|s| s.choice.channel));
         let settings = self.params.settings(120.0);
         self.engine = Some(Engine::new(config.sample_rate as f64, &settings));
         true
@@ -302,8 +323,7 @@ impl Plugin for Pindorama {
         let mut peak = 0f32;
         for mut frame in buffer.iter_samples() {
             // Em mono para estéreo o segundo canal chega zerado e não entra na média.
-            let inputs = frame.iter_mut().take(self.input_channels);
-            let input = inputs.map(|s| *s as f64).sum::<f64>() / self.input_channels as f64;
+            let input = average(frame.iter_mut().map(|s| *s), &self.guitar);
             let [left, right] = engine.process(input, &settings);
             if frame.len() == 1 {
                 *frame.get_mut(0).unwrap() = (0.5 * (left + right)) as f32;
@@ -328,3 +348,20 @@ impl Vst3Plugin for Pindorama {
 }
 
 nice_export_vst3!(Pindorama);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_chosen_channel_reaches_the_pedals() {
+        let (mic, guitar) = (0.75, 0.25);
+        let heard = |chosen| average([mic, guitar].into_iter(), &guitar_channels(2, chosen));
+        assert_eq!(heard(Some(1)), 0.25);
+        assert_eq!(heard(Some(0)), 0.75);
+        assert_eq!(heard(None), 0.5);
+        // Entrada mono: o segundo canal do buffer chega zerado.
+        let mono = average([0.25, 0.0].into_iter(), &guitar_channels(1, Some(1)));
+        assert_eq!(mono, 0.25);
+    }
+}

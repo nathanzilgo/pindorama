@@ -56,6 +56,8 @@ pub struct PindoramaEditor {
     /// Só existe no app avulso.
     session: Option<Session>,
     menu: Option<AudioMenu>,
+    /// Botões já gravados em disco.
+    saved_knobs: String,
 }
 
 /// Menu de áudio aberto: o que está ligado e o que foi marcado.
@@ -63,6 +65,7 @@ struct AudioMenu {
     inputs: Vec<String>,
     outputs: Vec<String>,
     choice: Choice,
+    buffer: Option<(u32, u32)>,
     error: Option<String>,
 }
 
@@ -73,6 +76,7 @@ impl AudioMenu {
             inputs,
             outputs,
             choice: session.choice.clone(),
+            buffer: session.buffer,
             error: session.error.clone(),
         }
     }
@@ -104,8 +108,23 @@ pub fn create(
             wave: 0.0,
             session,
             menu,
+            saved_knobs: String::new(),
         },
     )
+}
+
+impl PindoramaEditor {
+    /// Só no app avulso. Sem permissão de escrita os botões apenas não são lembrados.
+    fn save_knobs(&mut self) {
+        if self.session.is_none() {
+            return;
+        }
+        let knobs = audio::describe_knobs(&self.params);
+        if knobs != self.saved_knobs {
+            let _ = audio::save_knobs(&knobs);
+            self.saved_knobs = knobs;
+        }
+    }
 }
 
 /// Usa a Impact do Windows nos títulos; sem ela, fica a fonte padrão do egui.
@@ -136,6 +155,7 @@ impl NiceEguiApp for PindoramaEditor {
     }
 
     fn editor_closed(&mut self) {
+        self.save_knobs();
         self.context = None;
     }
 
@@ -147,6 +167,10 @@ impl NiceEguiApp for PindoramaEditor {
         if p.calcadao_on.value() {
             let dt = ui.input(|i| i.stable_dt).min(0.1);
             self.wave = (self.wave + dt * p.calcadao_rate.value()).fract();
+        }
+        // Compara a cada quadro, mas só grava quando ninguém está arrastando um botão.
+        if !ui.input(|i| i.pointer.any_down()) {
+            self.save_knobs();
         }
         let level = self.level.load(Ordering::Relaxed);
 
@@ -232,6 +256,7 @@ fn audio_menu(c: &Canvas, menu: &mut AudioMenu) -> bool {
     let center = Align2::CENTER_CENTER;
     c.title(560.0, 100.0, 34.0, center, "CONFIGURAÇÕES DE ÁUDIO", YELLOW);
 
+    let asio = menu.choice.asio().is_some();
     let columns = [
         (
             150.0,
@@ -250,8 +275,13 @@ fn audio_menu(c: &Canvas, menu: &mut AudioMenu) -> bool {
     ];
     for (x, title, none, devices, chosen) in columns {
         c.label(x, 146.0, 14.0, Align2::LEFT_CENTER, title, CREAM);
+        if asio && x > 500.0 {
+            let text = "Com ASIO, o som sai pela mesma placa da entrada.";
+            c.label(x, 181.0, 13.0, Align2::LEFT_CENTER, text, muted);
+            continue;
+        }
         // Com muitos dispositivos as linhas encolhem para caber.
-        let step = (330.0 / (devices.len() + 1) as f32).min(40.0);
+        let step = (270.0 / (devices.len() + 1) as f32).min(40.0);
         let options = std::iter::once(None).chain(devices.iter().map(Some));
         for (i, device) in options.enumerate() {
             let area = [x, 164.0 + i as f32 * step, 400.0, step - 6.0];
@@ -259,6 +289,51 @@ fn audio_menu(c: &Canvas, menu: &mut AudioMenu) -> bool {
             let on = chosen.as_ref() == device;
             if c.chip(area, &format!("{title}{i}"), name, on, YELLOW, panel) {
                 *chosen = device.cloned();
+            }
+        }
+    }
+
+    if menu.choice.input.is_some() {
+        let title = "CANAL DA GUITARRA (ENTRADA ESTÉREO)";
+        c.label(150.0, 450.0, 14.0, Align2::LEFT_CENTER, title, CREAM);
+        let options = [
+            ("Canal 1", Some(0)),
+            ("Canal 2", Some(1)),
+            ("Os dois", None),
+        ];
+        for (i, (name, channel)) in options.into_iter().enumerate() {
+            let area = [150.0 + i as f32 * 136.0, 466.0, 128.0, 34.0];
+            let on = menu.choice.channel == channel;
+            if c.chip(area, name, name, on, YELLOW, panel) {
+                menu.choice.channel = channel;
+            }
+        }
+        c.label(570.0, 450.0, 14.0, Align2::LEFT_CENTER, "LATÊNCIA", CREAM);
+        if asio {
+            let title = "BUFFER (AMOSTRAS)";
+            c.label(570.0, 380.0, 14.0, Align2::LEFT_CENTER, title, CREAM);
+            for (i, frames) in audio::BUFFERS.into_iter().enumerate() {
+                let area = [570.0 + i as f32 * 67.5, 396.0, 62.5, 34.0];
+                let on = menu.choice.buffer == frames;
+                let id = format!("buffer {frames}");
+                if c.chip(area, &id, &frames.to_string(), on, YELLOW, panel) {
+                    menu.choice.buffer = frames;
+                }
+            }
+        } else if let Some((frames, rate)) = menu.buffer {
+            let ms = frames * 1000 / rate;
+            let text = format!("Buffer: {frames} amostras ({ms} ms), fixado pelo Windows");
+            c.label(970.0, 450.0, 12.0, Align2::RIGHT_CENTER, &text, muted);
+        }
+        // Fora do ASIO o bloco já tem 10 ms, e menos que isso só picotaria.
+        let latencies = audio::LATENCIES_MS
+            .into_iter()
+            .filter(|&ms| asio || ms >= 10);
+        for (i, ms) in latencies.enumerate() {
+            let area = [570.0 + i as f32 * 57.5, 466.0, 53.0, 34.0];
+            let (name, on) = (format!("{ms} ms"), menu.choice.latency_ms == ms);
+            if c.chip(area, &name, &name, on, YELLOW, panel) {
+                menu.choice.latency_ms = ms;
             }
         }
     }
@@ -271,7 +346,7 @@ fn audio_menu(c: &Canvas, menu: &mut AudioMenu) -> bool {
         ),
     };
     c.label(560.0, 526.0, 13.5, center, text, color);
-    let note = "Para trocar de placa o app fecha e abre de novo, com os botões no padrão.";
+    let note = "Ao salvar, o app fecha e abre de novo.";
     c.label(560.0, 550.0, 12.0, center, note, muted);
 
     let buttons = [("VOLTAR", 330.0, false), ("SALVAR E REABRIR", 570.0, true)];

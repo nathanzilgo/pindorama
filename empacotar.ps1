@@ -5,12 +5,24 @@ param([switch]$Instalar, [switch]$InstalarApp)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
-cargo build --release
+cargo build --release --lib
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $bin = 'dist\Pindorama.vst3\Contents\x86_64-win'
 New-Item -ItemType Directory -Force $bin | Out-Null
 Copy-Item target\release\pindorama.dll "$bin\Pindorama.vst3" -Force
+
+# O ASIO entra só no app, e só se as ferramentas estiverem em ferramentas\ (veja o README).
+$features = @()
+$tools = "$PSScriptRoot\ferramentas".Replace('\', '/')
+if (Test-Path $tools) {
+    $env:LIBCLANG_PATH = "$tools/llvm/bin"
+    $env:CPAL_ASIO_DIR = "$tools/ASIOSDK"
+    $env:CXXFLAGS = $env:BINDGEN_EXTRA_CLANG_ARGS = "-I$tools/ASIOSDK"
+    $features = '--features', 'asio'
+}
+cargo build --release --bin pindorama-app @features
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Copy-Item target\release\pindorama-app.exe dist\Pindorama.exe -Force
 Write-Host "Pronto: $PSScriptRoot\dist\Pindorama.vst3"
 

@@ -17,6 +17,13 @@ egui = { version = "0.37.0", default-features = false, features = ["default_font
 nice-plug = { version = "0.4.2", features = ["standalone", "unsafe_standalone_dpi_fix"] }
 nice-plug-egui = "0.6.0"
 
+[target.'cfg(windows)'.dependencies]
+asio-sys = { version = "0.4", optional = true }
+
+[features]
+# App com driver ASIO. Precisa do kit ASIO da Steinberg e do libclang; veja o README.
+asio = ["dep:asio-sys", "nice-plug/standalone-asio"]
+
 [profile.dev]
 opt-level = 2
 
