@@ -7,12 +7,12 @@ mod editor;
 pub use audio::run_standalone;
 
 use atomic_float::AtomicF32;
-use dsp::{Block, DelayKind, Engine, Repente, ReverbKind, Settings};
+use dsp::{Block, DelayKind, Ear, Engine, Feeder, Repente, ReverbKind, Settings};
 use nice_plug::prelude::*;
 use nice_plug_egui::EguiEditor;
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Figura rítmica do delay quando ele segue o andamento da música.
 #[derive(Clone, Copy, PartialEq, Enum)]
@@ -86,14 +86,15 @@ pub struct PindoramaParams {
     #[id = "cab_on"]
     cabinet_on: BoolParam,
 
+    // Os ids "calc_" e "cat_" vêm de nomes antigos e ficam, para não perder ajustes já salvos.
     #[id = "calc_on"]
-    calcadao_on: BoolParam,
+    bonfim_on: BoolParam,
     #[id = "calc_rate"]
-    calcadao_rate: FloatParam,
+    bonfim_rate: FloatParam,
     #[id = "calc_depth"]
-    calcadao_depth: FloatParam,
+    bonfim_depth: FloatParam,
     #[id = "calc_mix"]
-    calcadao_mix: FloatParam,
+    bonfim_mix: FloatParam,
 
     #[id = "rep_on"]
     repente_on: BoolParam,
@@ -110,7 +111,6 @@ pub struct PindoramaParams {
     #[id = "rep_duel"]
     repente_duel: BoolParam,
 
-    // Os ids "cat_" vêm do nome antigo e ficam, para não perder ajustes já salvos.
     #[id = "cat_on"]
     inga_on: BoolParam,
     #[id = "cat_kind"]
@@ -170,11 +170,11 @@ impl Default for PindoramaParams {
             amp_master: knob("Trio Elétrico: Master", 0.5),
             cabinet_on: BoolParam::new("Trio Elétrico: Caixa", true),
 
-            calcadao_on: BoolParam::new("Calçadão", false),
-            calcadao_rate: skewed("Calçadão: Velocidade", 0.6, 0.1, 6.0, " Hz")
+            bonfim_on: BoolParam::new("Bonfim", false),
+            bonfim_rate: skewed("Bonfim: Velocidade", 0.6, 0.1, 6.0, " Hz")
                 .with_value_to_string(formatters::v2s_f32_rounded(2)),
-            calcadao_depth: knob("Calçadão: Profundidade", 0.5),
-            calcadao_mix: knob("Calçadão: Mix", 0.6),
+            bonfim_depth: knob("Bonfim: Profundidade", 0.5),
+            bonfim_mix: knob("Bonfim: Mix", 0.6),
 
             repente_on: BoolParam::new("Repente", false),
             repente_kind: EnumParam::new("Repente: Tipo", DelayKind::Digital),
@@ -217,10 +217,10 @@ impl PindoramaParams {
             amp_treble: self.amp_treble.value() as f64,
             amp_master: self.amp_master.value() as f64,
             cabinet_on: self.cabinet_on.value(),
-            calcadao_on: self.calcadao_on.value(),
-            calcadao_rate: self.calcadao_rate.value() as f64,
-            calcadao_depth: self.calcadao_depth.value() as f64,
-            calcadao_mix: self.calcadao_mix.value() as f64,
+            bonfim_on: self.bonfim_on.value(),
+            bonfim_rate: self.bonfim_rate.value() as f64,
+            bonfim_depth: self.bonfim_depth.value() as f64,
+            bonfim_mix: self.bonfim_mix.value() as f64,
             repente_on: self.repente_on.value(),
             repente_kind: self.repente_kind.value(),
             repente_time,
@@ -254,16 +254,20 @@ impl Meter {
     }
 }
 
+/// O que o áudio e a interface contam um ao outro.
 #[derive(Default)]
 pub struct Meters {
     /// O que chega da placa, antes do botão ENTRADA.
     input: Meter,
     output: Meter,
+    ear: Ear,
+    /// Afinador aberto: a saída fica muda.
+    tuning: AtomicBool,
 }
 
 pub struct Pindorama {
     params: Arc<PindoramaParams>,
-    engine: Option<Engine>,
+    engine: Option<(Engine, Feeder)>,
     sample_rate: f32,
     /// Canais da entrada que levam a guitarra.
     guitar: Range<usize>,
@@ -339,7 +343,11 @@ impl Plugin for Pindorama {
         let inputs = layout.main_input_channels.map_or(1, |n| n.get() as usize);
         self.guitar = guitar_channels(inputs, audio::session().and_then(|s| s.choice.channel));
         let settings = self.params.settings(120.0);
-        self.engine = Some(Engine::new(config.sample_rate as f64, &settings));
+        let fs = config.sample_rate as f64;
+        self.engine = Some((
+            Engine::new(fs, &settings),
+            Feeder::new(fs, &self.meters.ear),
+        ));
         true
     }
 
@@ -349,11 +357,14 @@ impl Plugin for Pindorama {
         _aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
-        let Some(engine) = &mut self.engine else {
+        let Some((engine, feeder)) = &mut self.engine else {
             return ProcessStatus::Error("processamento antes da ativação");
         };
         let tempo = context.transport().tempo.unwrap_or(120.0).max(1.0);
-        let settings = self.params.settings(tempo);
+        let mut settings = self.params.settings(tempo);
+        if self.meters.tuning.load(Ordering::Relaxed) {
+            settings.output = 0.0;
+        }
 
         let (mut peak_in, mut peak) = (0f32, 0f32);
         for mut frame in buffer.iter_samples() {
@@ -363,6 +374,7 @@ impl Plugin for Pindorama {
                 .take(self.guitar.len())
                 .fold(peak_in, |m, s| m.max(s.abs()));
             let input = average(frame.iter_mut().map(|s| *s), &self.guitar);
+            feeder.push(input, &self.meters.ear);
             let [left, right] = engine.process(input, &settings);
             if frame.len() == 1 {
                 *frame.get_mut(0).unwrap() = (0.5 * (left + right)) as f32;

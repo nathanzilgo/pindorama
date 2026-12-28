@@ -2,6 +2,7 @@
 //! cada um.
 
 mod canvas;
+mod tuner;
 
 use crate::audio::{self, Choice, Session};
 use crate::dsp::Block;
@@ -20,6 +21,7 @@ use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
+use tuner::Tuner;
 
 const MIN_SIZE: LogicalSize<f32> = LogicalSize::new(WIDTH * 0.6, HEIGHT * 0.6);
 
@@ -47,8 +49,8 @@ const STORIES: [&str; 5] = [
      Baptista, misturou guitarra e baião e escandalizou os festivais.",
     "MANGUEBEAT · Recife, anos 90: uma antena parabólica enfiada na lama. Chico Science & Nação \
      Zumbi somaram maracatu e guitarra pesada: caranguejos com cérebro.",
-    "CALÇADÃO · As ondas de pedra portuguesa de Copacabana, que Burle Marx redesenhou em 1970. \
-     Aqui elas andam na velocidade do chorus.",
+    "BONFIM · A fitinha do Senhor do Bonfim, em Salvador, leva três nós, e cada nó é um pedido. \
+     Este chorus tem três vozes, e as fitas balançam na velocidade dele.",
     "REPENTE · Dois violeiros improvisam e um responde ao outro. Ligue o DESAFIO e as repetições \
      se alternam entre os lados. A arte vem da xilogravura de cordel.",
     "PEDRA DO INGÁ · Na Paraíba, um paredão à beira do riacho Bacamarte guarda gravuras que ninguém \
@@ -61,11 +63,12 @@ pub struct PindoramaEditor {
     /// Último clipping visto na entrada e na saída.
     clipped: [Option<Instant>; 2],
     context: Option<GuiContext>,
-    /// Fase do desenho das ondas do calçadão.
+    /// Fase do balanço das fitas do Bonfim.
     wave: f32,
     /// Só existe no app avulso.
     session: Option<Session>,
     menu: Option<AudioMenu>,
+    tuner: Option<Tuner>,
     /// Botões já gravados em disco.
     saved_knobs: String,
 }
@@ -119,6 +122,7 @@ pub fn create(
             wave: 0.0,
             session,
             menu,
+            tuner: None,
             saved_knobs: String::new(),
         },
     )
@@ -171,6 +175,9 @@ impl NiceEguiApp for PindoramaEditor {
 
     fn editor_closed(&mut self) {
         self.save_knobs();
+        // Fechar a janela não pode deixar a guitarra muda.
+        self.tuner = None;
+        self.meters.tuning.store(false, Ordering::Relaxed);
         self.context = None;
     }
 
@@ -179,9 +186,9 @@ impl NiceEguiApp for PindoramaEditor {
             return;
         };
         let p = self.params.clone();
-        if p.calcadao_on.value() {
+        if p.bonfim_on.value() {
             let dt = ui.input(|i| i.stable_dt).min(0.1);
-            self.wave = (self.wave + dt * p.calcadao_rate.value()).fract();
+            self.wave = (self.wave + dt * p.bonfim_rate.value()).fract();
         }
         // Compara a cada quadro, mas só grava quando ninguém está arrastando um botão.
         if !ui.input(|i| i.pointer.any_down()) {
@@ -213,7 +220,7 @@ impl NiceEguiApp for PindoramaEditor {
                 let order = chain(&c, &p);
                 if let Some(session) = &self.session
                     && c.chip(
-                        [722.0, 14.0, 92.0, 24.0],
+                        [722.0, 28.0, 92.0, 18.0],
                         "configurações",
                         "CONFIGURAÇÕES",
                         false,
@@ -223,15 +230,30 @@ impl NiceEguiApp for PindoramaEditor {
                 {
                     self.menu = Some(AudioMenu::open(session));
                 }
+                let open = self.tuner.is_some();
+                let area = [722.0, 6.0, 92.0, 18.0];
+                if c.chip(area, "afinador", "AFINADOR", open, YELLOW, hex(0x0F2F28)) {
+                    self.tuner = (!open).then(Tuner::default);
+                    meters.tuning.store(!open, Ordering::Relaxed);
+                }
                 amp(&c, &p, level);
                 let x = |i: usize| 17.0 + i as f32 * (PEDAL_W + 14.0);
                 // Os pedais aparecem na ordem em que o som passa por eles.
                 let pedals: Vec<Block> = order.into_iter().filter(|b| *b != Block::Amp).collect();
-                for (i, pedal) in pedals.iter().enumerate() {
+                if let Some(tuner) = &mut self.tuner {
+                    tuner.listen(&meters.ear);
+                    tuner.draw(&c);
+                }
+                let shown = if self.tuner.is_some() {
+                    0
+                } else {
+                    pedals.len()
+                };
+                for (i, pedal) in pedals.iter().take(shown).enumerate() {
                     match pedal {
                         Block::Tropicalia => tropicalia(&mut c, &p, x(i)),
                         Block::Mangue => manguebeat(&c, &p, x(i)),
-                        Block::Calcadao => calcadao(&mut c, &p, x(i), self.wave),
+                        Block::Bonfim => bonfim(&mut c, &p, x(i), self.wave),
                         Block::Repente => repente(&c, &p, x(i)),
                         Block::Inga => inga(&c, &p, x(i)),
                         Block::Amp => {}
@@ -242,13 +264,15 @@ impl NiceEguiApp for PindoramaEditor {
                     STORY_AMP
                 } else if c.hovering([CHAIN_X, 10.0, 6.0 * CHAIN_STEP, 32.0]) {
                     STORY_CHAIN
+                } else if self.tuner.is_some() {
+                    tuner::STORY
                 } else {
                     (0..5)
                         .find(|&i| c.hovering([x(i), PEDAL_Y, PEDAL_W, PEDAL_H]))
                         .map_or(STORY_HOME, |i| match pedals[i] {
                             Block::Tropicalia => STORIES[0],
                             Block::Mangue => STORIES[1],
-                            Block::Calcadao => STORIES[2],
+                            Block::Bonfim => STORIES[2],
                             Block::Repente => STORIES[3],
                             Block::Inga => STORIES[4],
                             Block::Amp => STORY_AMP,
@@ -264,7 +288,7 @@ impl NiceEguiApp for PindoramaEditor {
                     CREAM,
                 );
             });
-        // Mantém lâmpadas, ondas e automação do host em movimento.
+        // Mantém lâmpadas, fitas e automação do host em movimento.
         ui.ctx().request_repaint_after(Duration::from_millis(33));
     }
 }
@@ -471,7 +495,7 @@ fn chain(c: &Canvas, p: &PindoramaParams) -> [Block; 6] {
         Block::Tropicalia => ("TROPICÁLIA", hex(0xF2437A), p.tropicalia_on.value()),
         Block::Mangue => ("MANGUEBEAT", hex(0xB6E32B), p.mangue_on.value()),
         Block::Amp => ("AMP", hex(0xEF6A1A), true),
-        Block::Calcadao => ("CALÇADÃO", hex(0xF3F0E8), p.calcadao_on.value()),
+        Block::Bonfim => ("BONFIM", hex(0x5DB4EE), p.bonfim_on.value()),
         Block::Repente => ("REPENTE", hex(0xE9D8A6), p.repente_on.value()),
         Block::Inga => ("INGÁ", hex(0xE0404A), p.inga_on.value()),
     };
@@ -887,66 +911,89 @@ fn manguebeat(c: &Canvas, p: &PindoramaParams, x: f32) {
     );
 }
 
-fn calcadao(c: &mut Canvas, p: &PindoramaParams, x: f32, phase: f32) {
-    let (white, black) = (hex(0xF3F1EA), hex(0x16181A));
-    pedal_box(c, x, white, black);
+/// Fitinhas amarradas no gradil da igreja, balançando na velocidade do chorus.
+fn bonfim(c: &mut Canvas, p: &PindoramaParams, x: f32, phase: f32) {
+    let (white, blue) = (hex(0xF7F4EA), hex(0x164A94));
+    pedal_box(c, x, white, blue);
     let cx = x + PEDAL_W / 2.0;
 
-    // As ondas ocupam o meio do pedal.
     let (top, h) = (PEDAL_Y + 84.0, 126.0);
     c.clipped([x + 3.0, top, PEDAL_W - 6.0, h], |c| {
-        const PERIOD: f32 = 42.0;
-        for band in -1..5 {
-            let y0 = top + (band as f32 + phase) * PERIOD;
-            let curve = |lower: f32| -> Vec<[f32; 2]> {
-                (0..=60)
-                    .map(|i| {
-                        let u = i as f32 / 60.0;
-                        let a = u * TAU * 2.0;
-                        // A crista fica fina e o vale largo, como na calçada.
-                        let y = y0 + 13.0 * a.sin() + lower * (17.0 + 9.0 * a.cos());
-                        [x + u * PEDAL_W, y]
+        c.rect([x, top, PEDAL_W, h], 0.0, hex(0xBFE2F2));
+        let iron = hex(0x2B3A55);
+        for i in 0..10 {
+            c.rect([x + 11.0 + i as f32 * 20.0, top, 3.0, h], 0.0, iron);
+        }
+        for y in [top + 8.0, top + h - 14.0] {
+            c.rect([x, y, PEDAL_W, 4.0], 0.0, iron);
+        }
+        let colors = [
+            hex(0xE5322D),
+            YELLOW,
+            hex(0x1F9E54),
+            hex(0xF2437A),
+            hex(0x2477D4),
+            hex(0xF58220),
+            hex(0xFFFFFF),
+            hex(0x7B3FA6),
+            hex(0x2FC1C9),
+        ];
+        for (i, color) in colors.into_iter().enumerate() {
+            let knot = x + 22.5 + i as f32 * 20.0;
+            let length = 98.0 + (i * 5 % 4) as f32 * 5.0;
+            // Presa no nó, a fita balança mais na ponta e vira de lado conforme o vento.
+            let edge = |side: f32| -> Vec<[f32; 2]> {
+                (0..=24)
+                    .map(|k| {
+                        let t = k as f32 / 24.0;
+                        let a = phase * TAU + i as f32 * 0.55 - t * 3.2;
+                        let half = 5.6 + 1.6 * (a + 1.0).cos();
+                        [
+                            knot + 11.0 * t * a.sin() + side * half,
+                            top + 10.0 + t * length,
+                        ]
                     })
                     .collect()
             };
-            c.ribbon(&curve(0.0), &curve(1.0), black);
+            let (left, right) = (edge(-1.0), edge(1.0));
+            c.ribbon(&left, &right, color);
+            // A frase impressa, que de longe vira um risco.
+            let ink = if i == 1 || i == 6 { blue } else { white };
+            for k in (4..22).step_by(3) {
+                let mid = |k: usize| [(left[k][0] + right[k][0]) / 2.0, left[k][1]];
+                c.line(&[mid(k), mid(k + 1)], 1.6, ink);
+            }
+            c.ellipse(knot, top + 10.0, 7.5, 5.0, color);
+            c.line(
+                &[[knot - 4.0, top + 12.5], [knot + 4.0, top + 7.5]],
+                1.2,
+                iron,
+            );
         }
     });
 
     let style = KnobStyle {
-        body: black,
-        rim: hex(0x4A4E52),
-        pointer: white,
-        label: black,
+        body: blue,
+        rim: hex(0x0B2A58),
+        pointer: YELLOW,
+        label: blue,
     };
     for (param, dx, label) in [
-        (&p.calcadao_rate, -64.0, "VELOC."),
-        (&p.calcadao_depth, 0.0, "PROFUND."),
-        (&p.calcadao_mix, 64.0, "MIX"),
+        (&p.bonfim_rate, -64.0, "VELOC."),
+        (&p.bonfim_depth, 0.0, "PROFUND."),
+        (&p.bonfim_mix, 64.0, "MIX"),
     ] {
         c.knob(param, [cx + dx, PEDAL_Y + 38.0], 21.0, label, style);
     }
-    c.title(
-        cx,
-        PEDAL_Y + 234.0,
-        33.0,
-        Align2::CENTER_CENTER,
-        "CALÇADÃO",
-        black,
-    );
-    c.label(
-        cx,
-        PEDAL_Y + 259.0,
-        11.5,
-        Align2::CENTER_CENTER,
-        "chorus de Copacabana",
-        black,
-    );
+    let center = Align2::CENTER_CENTER;
+    c.title(cx, PEDAL_Y + 234.0, 36.0, center, "BONFIM", blue);
+    let sub = "chorus de três nós e três pedidos";
+    c.label(cx, PEDAL_Y + 259.0, 11.5, center, sub, blue);
     c.footswitch(
-        &p.calcadao_on,
+        &p.bonfim_on,
         [cx, PEDAL_Y + 295.0],
         [cx + 56.0, PEDAL_Y + 295.0],
-        hex(0x2FA8E0),
+        hex(0xE5322D),
     );
 }
 

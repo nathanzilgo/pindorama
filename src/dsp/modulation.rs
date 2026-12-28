@@ -1,11 +1,11 @@
-//! CALÇADÃO (chorus) e REPENTE (delay).
+//! BONFIM (chorus) e REPENTE (delay).
 
 use super::util::{DelayLine, Glide, OnePole};
 use nice_plug::prelude::Enum;
 use std::f64::consts::TAU;
 
 /// Chorus estéreo de três vozes defasadas em 120°, com os canais em ondas opostas.
-pub struct Calcadao {
+pub struct Bonfim {
     fs: f64,
     line: DelayLine,
     phase: f64,
@@ -13,7 +13,7 @@ pub struct Calcadao {
     high_cut: [OnePole; 2],
 }
 
-impl Calcadao {
+impl Bonfim {
     pub fn new(fs: f64) -> Self {
         Self {
             fs,

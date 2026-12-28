@@ -3,7 +3,7 @@
 Plugin VST3 de guitarra em Rust: um amp valvulado e cinco pedais, cada um com uma referência
 da cultura brasileira.
 
-    guitarra → TROPICÁLIA → MANGUEBEAT → TRIO ELÉTRICO → CALÇADÃO → REPENTE → PEDRA DO INGÁ
+    guitarra → TROPICÁLIA → MANGUEBEAT → TRIO ELÉTRICO → BONFIM → REPENTE → PEDRA DO INGÁ
 
 Essa é a ordem de fábrica; dá para mudar arrastando.
 
@@ -12,7 +12,7 @@ Essa é a ordem de fábrica; dá para mudar arrastando.
 | **Tropicália** | Fuzz Face | O fuzz dos Mutantes e a Tropicália de 1968 |
 | **Manguebeat** | Big Muff | Chico Science & Nação Zumbi, caranguejo e parabólica |
 | **Trio Elétrico** | Orange com caixa 4x12 | Dodô e Osmar, Salvador, 1950 |
-| **Calçadão** | chorus de três vozes | As ondas de Copacabana |
+| **Bonfim** | chorus de três vozes | As fitinhas do Senhor do Bonfim, em Salvador |
 | **Repente** | delays da TC Electronic | Cantoria de viola e xilogravura de cordel |
 | **Pedra do Ingá** | reverbs da Universal Audio | As gravuras rupestres de Ingá, na Paraíba |
 
@@ -47,6 +47,7 @@ com ASIO é preciso cumprir uma das duas. ASIO é marca da Steinberg Media Techn
   ordem de fábrica. A caixa 4x12 anda junto com o amp. Fuzz, Muff e amp são mono.
 - O medidor de **entrada** mostra o que chega da placa, antes do botão; o de **saída**, o que sai
   do plugin. Se aparecer CLIPPING na entrada, baixe o ganho da placa.
+- **Afinador** abre um afinador cromático (lá = 440 Hz) e silencia a saída até ser fechado.
 - **Desafio**, no Repente, alterna as repetições entre esquerda e direita.
 - **Sync** segue o andamento da DAW e ignora o botão de tempo.
 - Desligue a **Caixa 4x12** para usar o seu próprio IR.

@@ -1,20 +1,22 @@
 //! Cadeia de sinal completa.
 //!
 //! A ordem é livre; a de fábrica é
-//! entrada → TROPICÁLIA → MANGUEBEAT → TRIO ELÉTRICO → CALÇADÃO → REPENTE → PEDRA DO INGÁ
+//! entrada → TROPICÁLIA → MANGUEBEAT → TRIO ELÉTRICO → BONFIM → REPENTE → PEDRA DO INGÁ
 
 mod amp;
 mod fuzz;
 mod modulation;
 mod reverb;
+mod tuner;
 mod util;
 
 use amp::{Amp, Cabinet};
 use fuzz::{Manguebeat, Tropicalia};
-use modulation::Calcadao;
+use modulation::Bonfim;
 pub use modulation::{DelayKind, Repente};
 use reverb::Inga;
 pub use reverb::ReverbKind;
+pub use tuner::{Ear, Feeder};
 use util::{Glide, Oversampler};
 
 /// Cada peça da cadeia, na ordem de fábrica.
@@ -23,7 +25,7 @@ pub enum Block {
     Tropicalia,
     Mangue,
     Amp,
-    Calcadao,
+    Bonfim,
     Repente,
     Inga,
 }
@@ -33,7 +35,7 @@ impl Block {
         Block::Tropicalia,
         Block::Mangue,
         Block::Amp,
-        Block::Calcadao,
+        Block::Bonfim,
         Block::Repente,
         Block::Inga,
     ];
@@ -93,10 +95,10 @@ pub struct Settings {
     pub amp_master: f64,
     pub cabinet_on: bool,
 
-    pub calcadao_on: bool,
-    pub calcadao_rate: f64, // Hz
-    pub calcadao_depth: f64,
-    pub calcadao_mix: f64,
+    pub bonfim_on: bool,
+    pub bonfim_rate: f64, // Hz
+    pub bonfim_depth: f64,
+    pub bonfim_mix: f64,
 
     pub repente_on: bool,
     pub repente_kind: DelayKind,
@@ -123,8 +125,8 @@ impl Settings {
             };
         }
         glide!(input output tropicalia_fuzz tropicalia_volume mangue_sustain mangue_tone
-            mangue_volume amp_gain amp_bass amp_mid amp_treble amp_master calcadao_rate
-            calcadao_depth calcadao_mix repente_feedback repente_mix inga_decay
+            mangue_volume amp_gain amp_bass amp_mid amp_treble amp_master bonfim_rate
+            bonfim_depth bonfim_mix repente_feedback repente_mix inga_decay
             inga_tone inga_mix);
     }
 }
@@ -134,7 +136,7 @@ struct Switches {
     tropicalia: Glide,
     mangue: Glide,
     cabinet: Glide,
-    calcadao: Glide,
+    bonfim: Glide,
     repente: Glide,
     inga: Glide,
 }
@@ -144,7 +146,7 @@ struct Levels {
     tropicalia: f64,
     mangue: f64,
     cabinet: f64,
-    calcadao: f64,
+    bonfim: f64,
     repente: f64,
     inga: f64,
 }
@@ -166,7 +168,7 @@ pub struct Engine {
     mangue: Manguebeat,
     amp: Amp,
     cabinet: Cabinet,
-    calcadao: Calcadao,
+    bonfim: Bonfim,
     repente: Repente,
     inga: Inga,
     switches: Switches,
@@ -197,14 +199,14 @@ impl Engine {
             mangue: Manguebeat::new(high),
             amp: Amp::new(high),
             cabinet: Cabinet::new(fs),
-            calcadao: Calcadao::new(fs),
+            bonfim: Bonfim::new(fs),
             repente: Repente::new(fs),
             inga: Inga::new(fs),
             switches: Switches {
                 tropicalia: switch(settings.tropicalia_on),
                 mangue: switch(settings.mangue_on),
                 cabinet: switch(settings.cabinet_on),
-                calcadao: switch(settings.calcadao_on),
+                bonfim: switch(settings.bonfim_on),
                 repente: switch(settings.repente_on),
                 inga: switch(settings.inga_on),
             },
@@ -252,7 +254,7 @@ impl Engine {
             tropicalia: sw.tropicalia.next(s.tropicalia_on as u8 as f64),
             mangue: sw.mangue.next(s.mangue_on as u8 as f64),
             cabinet: sw.cabinet.next(s.cabinet_on as u8 as f64),
-            calcadao: sw.calcadao.next(s.calcadao_on as u8 as f64),
+            bonfim: sw.bonfim.next(s.bonfim_on as u8 as f64),
             repente: sw.repente.next(s.repente_on as u8 as f64),
             inga: sw.inga.next(s.inga_on as u8 as f64),
         };
@@ -261,11 +263,11 @@ impl Engine {
         let (order, mut at, mut group) = (self.order, 0, 0);
         while at < order.len() {
             match order[at] {
-                Block::Calcadao => {
-                    let (rate, depth) = (s.calcadao_rate, s.calcadao_depth);
+                Block::Bonfim => {
+                    let (rate, depth) = (s.bonfim_rate, s.bonfim_depth);
                     y = self
-                        .calcadao
-                        .process(y, rate, depth, s.calcadao_mix * on.calcadao);
+                        .bonfim
+                        .process(y, rate, depth, s.bonfim_mix * on.bonfim);
                 }
                 // Delay e reverb: a chave corta só o envio, então as caudas terminam sozinhas.
                 Block::Repente => {
@@ -400,10 +402,10 @@ mod tests {
             amp_treble: 0.5,
             amp_master: 0.5,
             cabinet_on: true,
-            calcadao_on: false,
-            calcadao_rate: 0.6,
-            calcadao_depth: 0.5,
-            calcadao_mix: 0.6,
+            bonfim_on: false,
+            bonfim_rate: 0.6,
+            bonfim_depth: 0.5,
+            bonfim_mix: 0.6,
             repente_on: false,
             repente_kind: DelayKind::Digital,
             repente_time: 0.38,
@@ -455,10 +457,10 @@ mod tests {
                         amp_mid: knob,
                         amp_treble: knob,
                         amp_master: 1.0,
-                        calcadao_on: true,
-                        calcadao_rate: 0.1 + 6.0 * knob,
-                        calcadao_depth: knob,
-                        calcadao_mix: knob,
+                        bonfim_on: true,
+                        bonfim_rate: 0.1 + 6.0 * knob,
+                        bonfim_depth: knob,
+                        bonfim_mix: knob,
                         repente_on: true,
                         repente_kind: dk,
                         repente_time: 0.02,
@@ -513,9 +515,9 @@ mod tests {
                 },
             ),
             (
-                "Calçadão",
+                "Bonfim",
                 Settings {
-                    calcadao_on: true,
+                    bonfim_on: true,
                     ..base
                 },
             ),
@@ -548,7 +550,7 @@ mod tests {
         let a = run(&settings(), &x, fs);
         let b = run(
             &Settings {
-                calcadao_mix: 1.0,
+                bonfim_mix: 1.0,
                 repente_mix: 1.0,
                 inga_mix: 1.0,
                 tropicalia_fuzz: 0.0,
@@ -613,7 +615,7 @@ mod tests {
         let loud = Settings {
             tropicalia_on: true,
             mangue_on: true,
-            calcadao_on: true,
+            bonfim_on: true,
             repente_on: true,
             inga_on: true,
             ..settings()
@@ -672,8 +674,8 @@ mod tests {
         // Depois do amp o desafio é estéreo; antes dele tudo vira mono, até com um pedal
         // desligado no fim.
         assert!(width(Block::ALL) > 0.01);
-        assert!(width([Repente, Tropicalia, Mangue, Amp, Calcadao, Inga]) < 1e-9);
+        assert!(width([Repente, Tropicalia, Mangue, Amp, Bonfim, Inga]) < 1e-9);
         // Pedal desligado depois do eco não estraga o estéreo.
-        assert!(width([Amp, Repente, Tropicalia, Mangue, Calcadao, Inga]) > 0.01);
+        assert!(width([Amp, Repente, Tropicalia, Mangue, Bonfim, Inga]) > 0.01);
     }
 }
