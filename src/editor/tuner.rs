@@ -1,4 +1,5 @@
-//! Afinador em forma de berimbau: a vara é a escala e a baqueta é o ponteiro.
+//! Afinador em forma de berimbau: a vara é a escala e a baqueta é o ponteiro. A versão pequena
+//! ocupa o letreiro do trio elétrico e acompanha quem toca, sem cortar o som.
 
 use super::canvas::{Canvas, WIDTH, hex};
 use super::{CREAM, INK, PEDAL_H, PEDAL_Y, YELLOW};
@@ -28,6 +29,9 @@ const NAMES: [(&str, &str); 12] = [
 /// Diferença que o ouvido já não percebe, em centésimos de semitom.
 const IN_TUNE: f32 = 3.0;
 
+const GREEN: Color32 = hex(0x3FD07A);
+const ORANGE: Color32 = hex(0xFF8A3C);
+
 #[derive(Default)]
 pub struct Tuner {
     /// Até onde o áudio já foi lido.
@@ -49,10 +53,10 @@ impl Tuner {
         let silent = self
             .heard
             .is_none_or(|t| t.elapsed() > Duration::from_millis(300));
+        if silent {
+            self.recent.clear();
+        }
         let Some(hz) = pitch else {
-            if silent {
-                self.recent.clear();
-            }
             return;
         };
         self.recent.push_back(hz);
@@ -76,13 +80,73 @@ impl Tuner {
         self.heard = Some(Instant::now());
     }
 
-    pub fn draw(&self, c: &Canvas) {
+    /// Se há nota para mostrar e se ela está afinada.
+    fn state(&self) -> (bool, bool) {
         let live = self
             .heard
             .is_some_and(|t| t.elapsed() < Duration::from_secs(2));
-        let tuned = live && self.cents.abs() < IN_TUNE;
-        let (green, orange) = (hex(0x3FD07A), hex(0xFF8A3C));
-        let accent = if tuned { green } else { orange };
+        (live, live && self.cents.abs() < IN_TUNE)
+    }
+
+    fn advice(&self) -> &'static str {
+        match self.cents {
+            cents if cents.abs() < IN_TUNE => "AFINADO",
+            ..0.0 => "APERTE",
+            _ => "AFROUXE",
+        }
+    }
+
+    fn cents_text(&self) -> String {
+        match self.cents.round() as i32 {
+            0 => "0 cents".into(),
+            cents => format!("{cents:+} cents"),
+        }
+    }
+
+    /// Versão pequena, dentro da área do letreiro.
+    pub fn draw_small(&self, c: &Canvas, area: [f32; 4]) {
+        let (live, tuned) = self.state();
+        let accent = if tuned { GREEN } else { ORANGE };
+        let (center, muted) = (Align2::CENTER_CENTER, CREAM.gamma_multiply(0.65));
+        let [x, y, ..] = area;
+        c.rect(area, 8.0, hex(0x1D120C));
+        c.frame(area, 8.0, 2.0, if tuned { GREEN } else { hex(0x8A5A2B) });
+
+        // Escala reta de -50 a +50 cents.
+        let (cx, cy) = (x + 325.0, y + 44.0);
+        let at = |cents: f32| cx + cents * 2.8;
+        c.line(&[[at(-50.0), cy], [at(50.0), cy]], 4.0, hex(0xB87534));
+        c.line(&[[at(-IN_TUNE), cy], [at(IN_TUNE), cy]], 8.0, GREEN);
+        for i in -10..=10 {
+            let long = i % 5 == 0;
+            let (tick, h) = (at(i as f32 * 5.0), if long { 12.0 } else { 7.0 });
+            c.line(&[[tick, cy + 7.0], [tick, cy + 7.0 + h]], 1.3, CREAM);
+        }
+        for (cents, text) in [(-50.0, "-50"), (0.0, "0"), (50.0, "+50")] {
+            c.label(at(cents), cy + 30.0, 10.5, center, text, CREAM);
+        }
+
+        let (left, right) = (x + 82.0, x + 544.0);
+        if !live {
+            c.title(left, y + 38.0, 50.0, center, "–", muted);
+            c.label(left, y + 76.0, 11.0, center, "toque uma corda", muted);
+            return;
+        }
+        let needle = at(self.cents);
+        c.line(&[[needle, cy - 28.0], [needle, cy + 6.0]], 4.0, accent);
+        c.circle(needle, cy - 28.0, 5.0, accent);
+        let (letter, name) = NAMES[self.note.rem_euclid(12) as usize];
+        let ink = if tuned { GREEN } else { CREAM };
+        c.title(left, y + 36.0, 58.0, center, letter, ink);
+        c.label(left, y + 78.0, 11.0, center, name, CREAM);
+        c.title(right, y + 25.0, 28.0, center, self.advice(), accent);
+        c.label(right, y + 51.0, 13.0, center, &self.cents_text(), CREAM);
+    }
+
+    pub fn draw(&self, c: &Canvas) {
+        let (live, tuned) = self.state();
+        let green = GREEN;
+        let accent = if tuned { green } else { ORANGE };
         let (center, muted) = (Align2::CENTER_CENTER, CREAM.gamma_multiply(0.65));
 
         let panel = [16.0, PEDAL_Y, 1088.0, PEDAL_H];
@@ -162,16 +226,8 @@ impl Tuner {
             let text = format!("{name} · oitava {octave}");
             c.label(left, PEDAL_Y + 236.0, 15.0, center, &text, CREAM);
 
-            let advice = match self.cents {
-                _ if tuned => "AFINADO",
-                ..0.0 => "APERTE",
-                _ => "AFROUXE",
-            };
-            c.title(right, PEDAL_Y + 130.0, 46.0, center, advice, accent);
-            let text = match self.cents.round() as i32 {
-                0 => "0 cents".into(),
-                cents => format!("{cents:+} cents"),
-            };
+            c.title(right, PEDAL_Y + 130.0, 46.0, center, self.advice(), accent);
+            let text = self.cents_text();
             c.label(right, PEDAL_Y + 176.0, 20.0, center, &text, CREAM);
             let text = format!("{:.1} Hz", self.hz).replace('.', ",");
             c.label(right, PEDAL_Y + 204.0, 15.0, center, &text, muted);

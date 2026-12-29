@@ -51,6 +51,9 @@ pub struct PindoramaParams {
     /// Número da ordem das peças; ver [`Block::order`].
     #[id = "order"]
     order: IntParam,
+    /// Afinador pequeno no letreiro do amp. Não mexe no som.
+    #[id = "live_tuner"]
+    live_tuner: BoolParam,
 
     #[id = "input"]
     input: FloatParam,
@@ -148,6 +151,9 @@ impl Default for PindoramaParams {
         Self {
             // Cada troca corta o som por um instante, então não serve para automação.
             order: IntParam::new("Ordem", 0, IntRange::Linear { min: 0, max: last })
+                .non_automatable()
+                .hide_in_generic_ui(),
+            live_tuner: BoolParam::new("Afinador ao vivo", false)
                 .non_automatable()
                 .hide_in_generic_ui(),
 

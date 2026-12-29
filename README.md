@@ -48,6 +48,8 @@ com ASIO é preciso cumprir uma das duas. ASIO é marca da Steinberg Media Techn
 - O medidor de **entrada** mostra o que chega da placa, antes do botão; o de **saída**, o que sai
   do plugin. Se aparecer CLIPPING na entrada, baixe o ganho da placa.
 - **Afinador** abre um afinador cromático (lá = 440 Hz) e silencia a saída até ser fechado.
+- **Afinador ao vivo**, no letreiro do amp, liga um afinador pequeno que acompanha o que você toca
+  sem cortar o som. Ele ouve uma nota por vez e continua ligado na próxima vez que abrir.
 - **Desafio**, no Repente, alterna as repetições entre esquerda e direita.
 - **Sync** segue o andamento da DAW e ignora o botão de tempo.
 - Desligue a **Caixa 4x12** para usar o seu próprio IR.

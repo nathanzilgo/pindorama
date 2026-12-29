@@ -68,7 +68,7 @@ pub struct PindoramaEditor {
     /// Só existe no app avulso.
     session: Option<Session>,
     menu: Option<AudioMenu>,
-    tuner: Option<Tuner>,
+    tuner: Tuner,
     /// Botões já gravados em disco.
     saved_knobs: String,
 }
@@ -122,7 +122,7 @@ pub fn create(
             wave: 0.0,
             session,
             menu,
-            tuner: None,
+            tuner: Tuner::default(),
             saved_knobs: String::new(),
         },
     )
@@ -176,7 +176,6 @@ impl NiceEguiApp for PindoramaEditor {
     fn editor_closed(&mut self) {
         self.save_knobs();
         // Fechar a janela não pode deixar a guitarra muda.
-        self.tuner = None;
         self.meters.tuning.store(false, Ordering::Relaxed);
         self.context = None;
     }
@@ -230,25 +229,23 @@ impl NiceEguiApp for PindoramaEditor {
                 {
                     self.menu = Some(AudioMenu::open(session));
                 }
-                let open = self.tuner.is_some();
+                let mut open = meters.tuning.load(Ordering::Relaxed);
                 let area = [722.0, 6.0, 92.0, 18.0];
                 if c.chip(area, "afinador", "AFINADOR", open, YELLOW, hex(0x0F2F28)) {
-                    self.tuner = (!open).then(Tuner::default);
-                    meters.tuning.store(!open, Ordering::Relaxed);
+                    open = !open;
+                    meters.tuning.store(open, Ordering::Relaxed);
                 }
-                amp(&c, &p, level);
+                if open || p.live_tuner.value() {
+                    self.tuner.listen(&meters.ear);
+                }
+                amp(&c, &p, level, &self.tuner);
                 let x = |i: usize| 17.0 + i as f32 * (PEDAL_W + 14.0);
                 // Os pedais aparecem na ordem em que o som passa por eles.
                 let pedals: Vec<Block> = order.into_iter().filter(|b| *b != Block::Amp).collect();
-                if let Some(tuner) = &mut self.tuner {
-                    tuner.listen(&meters.ear);
-                    tuner.draw(&c);
+                if open {
+                    self.tuner.draw(&c);
                 }
-                let shown = if self.tuner.is_some() {
-                    0
-                } else {
-                    pedals.len()
-                };
+                let shown = if open { 0 } else { pedals.len() };
                 for (i, pedal) in pedals.iter().take(shown).enumerate() {
                     match pedal {
                         Block::Tropicalia => tropicalia(&mut c, &p, x(i)),
@@ -264,7 +261,7 @@ impl NiceEguiApp for PindoramaEditor {
                     STORY_AMP
                 } else if c.hovering([CHAIN_X, 10.0, 6.0 * CHAIN_STEP, 32.0]) {
                     STORY_CHAIN
-                } else if self.tuner.is_some() {
+                } else if open {
                     tuner::STORY
                 } else {
                     (0..5)
@@ -555,7 +552,7 @@ fn chain(c: &Canvas, p: &PindoramaParams) -> [Block; 6] {
     order
 }
 
-fn amp(c: &Canvas, p: &PindoramaParams, level: f32) {
+fn amp(c: &Canvas, p: &PindoramaParams, level: f32, tuner: &Tuner) {
     let orange = hex(0xEF6A1A);
     c.rect(
         [19.0, 57.0, 1088.0, 254.0],
@@ -610,47 +607,15 @@ fn amp(c: &Canvas, p: &PindoramaParams, level: f32) {
         }
     }
 
-    // Letreiro, com raios como os da carroceria pintada.
-    c.rect([222.0, 90.0, 676.0, 92.0], 8.0, CREAM);
-    for (i, color) in [hex(0xF2437A), YELLOW, hex(0x2FA8E0)].iter().enumerate() {
-        let d = i as f32 * 13.0;
-        c.convex(
-            &[
-                [236.0 + d, 96.0],
-                [246.0 + d, 96.0],
-                [270.0 + d, 176.0],
-                [260.0 + d, 176.0],
-            ],
-            *color,
-        );
-        c.convex(
-            &[
-                [884.0 - d, 96.0],
-                [874.0 - d, 96.0],
-                [850.0 - d, 176.0],
-                [860.0 - d, 176.0],
-            ],
-            *color,
-        );
+    let board = [222.0, 90.0, 676.0, 92.0];
+    if p.live_tuner.value() {
+        tuner.draw_small(c, board);
+    } else {
+        sign(c, board);
     }
-    c.title(
-        562.5,
-        129.5,
-        56.0,
-        Align2::CENTER_CENTER,
-        "TRIO ELÉTRICO",
-        hex(0xF2B48A),
-    );
-    c.title(
-        560.0,
-        127.0,
-        56.0,
-        Align2::CENTER_CENTER,
-        "TRIO ELÉTRICO",
-        hex(0xC43E08),
-    );
-    let sub = "Salvador, 1950 · válvulas, médios e rua cheia";
-    c.label(560.0, 168.0, 12.0, Align2::CENTER_CENTER, sub, INK);
+    let area = [712.0, 157.0, 108.0, 18.0];
+    let (text, paper) = ("AFINADOR AO VIVO", hex(0x2A1D16));
+    c.toggle_chip(&p.live_tuner, area, text, YELLOW, paper);
 
     // Painel de controles.
     c.rect([222.0, 192.0, 676.0, 94.0], 8.0, hex(0x2A1D16));
@@ -691,6 +656,50 @@ fn amp(c: &Canvas, p: &PindoramaParams, level: f32) {
         YELLOW,
         hex(0x2A1D16),
     );
+}
+
+/// Letreiro, com raios como os da carroceria pintada.
+fn sign(c: &Canvas, board: [f32; 4]) {
+    c.rect(board, 8.0, CREAM);
+    for (i, color) in [hex(0xF2437A), YELLOW, hex(0x2FA8E0)].iter().enumerate() {
+        let d = i as f32 * 13.0;
+        c.convex(
+            &[
+                [236.0 + d, 96.0],
+                [246.0 + d, 96.0],
+                [270.0 + d, 176.0],
+                [260.0 + d, 176.0],
+            ],
+            *color,
+        );
+        c.convex(
+            &[
+                [884.0 - d, 96.0],
+                [874.0 - d, 96.0],
+                [850.0 - d, 176.0],
+                [860.0 - d, 176.0],
+            ],
+            *color,
+        );
+    }
+    c.title(
+        562.5,
+        129.5,
+        56.0,
+        Align2::CENTER_CENTER,
+        "TRIO ELÉTRICO",
+        hex(0xF2B48A),
+    );
+    c.title(
+        560.0,
+        127.0,
+        56.0,
+        Align2::CENTER_CENTER,
+        "TRIO ELÉTRICO",
+        hex(0xC43E08),
+    );
+    let sub = "Salvador, 1950 · válvulas, médios e rua cheia";
+    c.label(560.0, 168.0, 12.0, Align2::CENTER_CENTER, sub, INK);
 }
 
 fn pedal_box(c: &Canvas, x: f32, body: Color32, edge: Color32) {
